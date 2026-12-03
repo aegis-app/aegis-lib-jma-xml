@@ -415,11 +415,12 @@ export interface WeatherInfoEvent extends A2sEventBase {
 
 // ------------------------------------------
 // 📌 v0.2.0 で追加した4種別 (marine-warning / marine-forecast /
-// forecast / outlook) は、aegis-lib-core の EventKind 共用体に
-// まだ無い。そのため封筒は A2sEventBase から kind だけを差し
-// 替えた JmaXmlNewKindBase を基底にする (core 側の EventKind
-// 拡張はハブ組み込みの段で行う。本パッケージの領分ではない)
-export type JmaXmlNewKindBase = Omit<A2sEventBase, "kind">;
+// forecast / outlook) は当初 aegis-lib-core の EventKind 共用体に
+// 無く、封筒を Omit で差し替えていた。core v0.2.0 で4種別が
+// 共用体へ昇格したため、v0.2.1 で通常の A2sEventBase 継承へ
+// 解消した。JmaXmlNewKindBase は v0.2.0 で公開した名前のため、
+// A2sEventBase の別名として互換のために残す
+export type JmaXmlNewKindBase = A2sEventBase;
 
 // 📌 同一視キーは "marine-warning:<電文コード>:<編集官署>:<発表
 // 日時>"。電文コードをキーに含めるのは、同日同時刻に同官署から
@@ -439,7 +440,7 @@ export interface MarineWarningEntry {
   areas: string[];
 }
 
-export interface MarineWarningEvent extends JmaXmlNewKindBase {
+export interface MarineWarningEvent extends A2sEventBase {
   kind: "marine-warning";
   // 📌 電文の系統: VPZU54・VPZU53 (全般海上警報) = "general" /
   // VPCU51 (地方海上警報) = "local"
@@ -477,7 +478,7 @@ export interface MarineWarningEvent extends JmaXmlNewKindBase {
 // <発表日時>"。予報海域は Body の Item/Area 名の和集合 (文書順)。
 // Body/Warning (地方海上警報発表状況) があれば、現在有効な警報を
 // warnings として併せて運ぶ (「海上警報なし」の Kind は落とす)
-export interface MarineForecastEvent extends JmaXmlNewKindBase {
+export interface MarineForecastEvent extends A2sEventBase {
   kind: "marine-forecast";
   // 🏢 編集官署 (海上警報と同じく EditorialOffice を正とする)
   office: string;
@@ -516,7 +517,7 @@ export interface MarineForecastEvent extends JmaXmlNewKindBase {
 // 場合は電文そのものを参照する)
 export type ForecastCategory = "daily" | "overview" | "weekly";
 
-export interface ForecastEvent extends JmaXmlNewKindBase {
+export interface ForecastEvent extends A2sEventBase {
   kind: "forecast";
   // 📌 電文の系統: VPFD51 = "daily" (府県天気予報) /
   // VPFG50 = "overview" (府県天気概況) / VPFW50 = "weekly"
@@ -557,7 +558,7 @@ export interface ForecastEvent extends JmaXmlNewKindBase {
 // 展開せず、対象区域と本文を運ぶ
 export type OutlookCategory = "possibility" | "early-weather" | "seasonal" | "two-week";
 
-export interface OutlookEvent extends JmaXmlNewKindBase {
+export interface OutlookEvent extends A2sEventBase {
   kind: "outlook";
   // 📌 電文の系統: VPFD60・VPFD61・VPFW60 = "possibility"
   // (早期注意情報) / VPAW51 = "early-weather" (早期天候情報) /

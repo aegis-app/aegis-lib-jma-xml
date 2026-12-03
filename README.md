@@ -50,9 +50,9 @@ v0.2.0 の追加種別の設計判断は `DESIGN.md` 参照。
   コード表・重要度 (`warningSeverity`)。ハブの convert/jma.ts
   で台風変換と同居していた表の正の置き場 (判断記録 18)
 - 型 (`types`): 13種別の形は本パッケージが正 (封筒
-  `A2sEventBase` は aegis-lib-core)。ただし v0.2.0 の新4種別は
-  core の `EventKind` にまだ無いため、本パッケージ内で
-  `Omit<A2sEventBase, "kind">` により定義している
+  `A2sEventBase` は aegis-lib-core)。v0.2.0 の新4種別も
+  core v0.2.0 で `EventKind` へ昇格済みのため、通常の
+  `A2sEventBase` 継承で定義している (v0.2.1)
 
 依存: `aegis-lib-core` (汎用 XML パーサ・User-Agent)
 

@@ -1,5 +1,15 @@
 # 変更履歴
 
+## 0.2.1 (2026-12-03)
+
+- 依存する aegis-lib-core を v0.2.0 へ更新。新4種別
+  (marine-warning / marine-forecast / forecast / outlook) が
+  core の `EventKind` へ昇格したため、封筒の
+  `Omit<A2sEventBase, "kind">` による差し替えを解消し、
+  4種別とも通常の `A2sEventBase` 継承に戻した
+  (`JmaXmlNewKindBase` は互換のため `A2sEventBase` の
+  別名として残す)。公開 API と挙動に変更はない
+
 ## 0.2.0 (2026-12-03)
 
 - 種別を4つ追加 (設計の根拠は DESIGN.md):
