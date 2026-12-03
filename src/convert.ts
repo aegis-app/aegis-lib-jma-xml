@@ -1,0 +1,861 @@
+// ==========================================
+// 🔀 気象庁防災情報XML の変換 (フィード分類と電文)
+// ==========================================
+// 📌 気象庁が公開する Atom フィード (随時 / 地震火山) の entry を、
+// リンク先 URL のファイル名に含まれるデータ種類コードで分類し、対象
+// ドメインの電文 XML (Control / Head / Body) を共通フォーマットへ
+// 変換する。対象は電文系ドメイン: 指定河川洪水予報 (VXKO**) /
+// 土砂災害警戒情報 (VXWW50) / 竜巻注意情報 (VPHW50・51) / 記録的
+// 短時間大雨情報 (VPOA50) / 顕著な大雨に関する情報 (VPZJ50・VPCJ50・
+// VPFJ50 の一部) / 火山系 (VFVO**) / 気象警報・注意報 (VPWW53)。
+// 取得と既読管理は source.ts の領分で、ここは純粋な変換だけを行う。
+// 📌 ハブの convert/jma-xml.ts から分離 (SPLIT-PLAN Stage 5)。
+import {
+  childOf,
+  childText,
+  descendants,
+  firstDescendant,
+  joinTexts,
+  parseXml,
+  toHalfDigits,
+  type XmlNode,
+} from "aegis-lib-core";
+import { bodyTextOf, parseTelegramParts } from "./telegram.js";
+import type {
+  FloodDraft,
+  FloodStation,
+  LinearRainDraft,
+  QuakeAdvisoryCategory,
+  QuakeAdvisoryDraft,
+  RecordRainDraft,
+  WeatherInfoCategory,
+  WeatherInfoDraft,
+  SedimentDraft,
+  TornadoDraft,
+  VolcanoAshfallInfo,
+  VolcanoAshfallWindow,
+  VolcanoCategory,
+  VolcanoDraft,
+  VolcanoEruptionInfo,
+  VolcanoPlumeInfo,
+  WarningDraft,
+  WarningEntry,
+} from "./types.js";
+import { JMA_WARNING_CODES, OFFICE_PREF_NAMES, warningSeverity } from "./tables.js";
+
+// ------------------------------------------
+// 📰 Atom フィードの解析と電文の分類
+// ------------------------------------------
+// 📰 フィードの entry 1件分
+export interface FeedEntry {
+  // 🆔 entry の <id> (気象庁フィードでは電文 URL そのもの)。既読管理の軸
+  id: string;
+  // 📢 entry の <title> (電文の情報名称)
+  title: string;
+  // 🔗 電文 XML の URL (link の href)
+  url: string;
+  // 🏷️ URL のファイル名から取り出したデータ種類コード (例 VXKO50)
+  code: string;
+  // 🕐 entry の <updated> (ISO 8601)
+  updated: string;
+}
+
+// 🏷️ URL のファイル名からデータ種類コードを取り出す
+// (ファイル名は "<日時>_<版>_<コード>_<官署コード>.xml" の形式)
+export function extractDataCode(url: string): string {
+  const base = url.split("/").pop() ?? "";
+  const m = /_(V[A-Z]{3}\d{2})_/.exec(base) ?? /(V[A-Z]{3}\d{2})/.exec(base);
+  return m ? m[1] : "";
+}
+
+// 🏢 URL のファイル名から発表官署コード (末尾の6桁) を取り出す。
+// 警報電文 (VPWW53) は本文に官署コードを持たないため、ファイル名の
+// 末尾が唯一の出典になる (旧 bosai 警報 JSON の URL の官署コードと
+// 同じ空間)。取れなければ ""
+export function extractOfficeCode(url: string): string {
+  const base = url.split("/").pop() ?? "";
+  const m = /_(\d{6})\.xml$/.exec(base);
+  return m ? m[1] : "";
+}
+
+// 📰 Atom フィード XML を entry 一覧へ変換する
+// 🛡️ 構造の番人 (判断記録 37): ルートが Atom フィード (feed 要素) で
+// ない応答は形式変更として例外にする。解釈できないフィードが
+// 「新規 entry 0件の正常」に化けると、電文の取りこぼしに気づけない
+export function parseFeedEntries(xml: string): FeedEntry[] {
+  const root = parseXml(xml);
+  if (!root || root.name !== "feed") {
+    throw new Error("気象庁 XML フィードを Atom フィードとして解釈できませんでした (形式変更の疑い)");
+  }
+  const out: FeedEntry[] = [];
+  for (const entry of descendants(root, "entry")) {
+    const id = childText(entry, "id");
+    const link = childOf(entry, "link");
+    const url = link?.attrs.href ?? id;
+    if (!id || !url) continue;
+    out.push({
+      id,
+      title: childText(entry, "title"),
+      url,
+      code: extractDataCode(url),
+      updated: childText(entry, "updated"),
+    });
+  }
+  return out;
+}
+
+// 📌 電文コード → 取り込み対象の分類。"linear-rain-candidate" は気象情報
+// 電文であり、本文の標題・見出しを確認するまで取り込むか決まらない
+export type JmaXmlClass =
+  | "flood"
+  | "sediment"
+  | "tornado"
+  | "record-rain"
+  | "linear-rain-candidate"
+  | "volcano"
+  | "warning"
+  | "quake-advisory"
+  | null;
+
+// 🏷️ データ種類コードを分類する。対象外コードは null (本文を取得しない)
+export function classifyDataCode(code: string): JmaXmlClass {
+  const vxko = /^VXKO(\d{2})$/.exec(code);
+  if (vxko) {
+    const ii = Number(vxko[1]);
+    return ii >= 50 && ii <= 89 ? "flood" : null;
+  }
+  if (code === "VXWW50") return "sediment";
+  if (code === "VPHW50" || code === "VPHW51") return "tornado";
+  if (code === "VPOA50") return "record-rain";
+  if (code === "VPZJ50" || code === "VPCJ50" || code === "VPFJ50") return "linear-rain-candidate";
+  // 🌦️ 早期天候情報 (VPZI50 / VPCI50 / VPFI50) も気象情報電文の
+  // 候補として同じ振り分けに乗せる (顕著な大雨にはならないため、
+  // 実質は weather-info 変換器行きになる)
+  if (code === "VPZI50" || code === "VPCI50" || code === "VPFI50") return "linear-rain-candidate";
+  if (/^VFVO\d{2}$/.test(code)) return "volcano";
+  // ⚠️ 警報・注意報は VPWW53 (気象特別警報・警報・注意報) のみを対象に
+  // する。VPWW54 は同じ内容の旧書式 (H27) 並行配信で二重取り込みに
+  // なるため対象外。現象別分割電文 VPWW55〜61 は警戒レベル付きの新
+  // 名称を持つが、名称・コードの互換を優先して採用しない (判断記録 18)
+  if (code === "VPWW53") return "warning";
+  // 🌏 地震関連の臨時・解説情報 (地震火山フィードで配信される平文
+  // 電文): VYSE50 = 南海トラフ地震臨時情報 / VYSE51・VYSE52 = 南海
+  // トラフ地震関連解説情報 / VYSE60 = 北海道・三陸沖後発地震注意情報
+  if (code === "VYSE50" || code === "VYSE51" || code === "VYSE52" || code === "VYSE60") {
+    return "quake-advisory";
+  }
+  return null;
+}
+
+// ------------------------------------------
+// 🌊 指定河川洪水予報 (VXKO**) の変換
+// ------------------------------------------
+// 📌 種別コード (気象庁「洪水予報 XML の解説」表1) から重要度を決める:
+// 10=解除 / 20・21・22=氾濫注意情報 / 30・31=氾濫警戒情報 /
+// 40・41=氾濫危険情報 / 51・53=氾濫発生情報。新標題 (レベル２
+// 氾濫注意報 等) でもコードの段階は同じため、コード優先で判定し、
+// コードが読めない場合のみ種別名から推定する
+export function floodSeverity(categoryCode: string, category: string): number {
+  switch (categoryCode) {
+    case "10": return 0;
+    case "20": case "21": case "22": return 2;
+    case "30": case "31": return 3;
+    case "40": case "41": return 4;
+    case "51": case "53": return 5;
+    default: break;
+  }
+  if (category.includes("発生")) return 5;
+  if (category.includes("危険")) return 4;
+  if (category.includes("警戒")) return 3;
+  if (category.includes("注意")) return 2;
+  if (category.includes("解除")) return 0;
+  return 1;
+}
+
+// 🌊 水位・流量情報から観測所ごとの現況水位を取り出す。TimeSeriesInfo の
+// TimeDefine で Name が「現況」の refID を引き、WaterLevel (type="水位")
+// のうちその refID のものを現況とする (無ければ先頭の水位)
+function floodWaterLevels(body: XmlNode): Map<string, { level: string; condition: string | null }> {
+  const out = new Map<string, { level: string; condition: string | null }>();
+  for (const tsi of descendants(body, "TimeSeriesInfo")) {
+    let currentRef: string | null = null;
+    for (const td of descendants(tsi, "TimeDefine")) {
+      if (childText(td, "Name") === "現況" && td.attrs.timeId) currentRef = td.attrs.timeId;
+    }
+    for (const item of tsi.children.filter((c) => c.name === "Item")) {
+      const station = childOf(item, "Station");
+      const name = station ? childText(station, "Name") : "";
+      if (!name || out.has(name)) continue;
+      const levels = descendants(item, "WaterLevel").filter((w) => w.attrs.type === "水位");
+      if (levels.length === 0) continue;
+      const cur = levels.find((w) => currentRef !== null && w.attrs.refID === currentRef) ?? levels[0];
+      out.set(name, { level: cur.text.trim(), condition: cur.attrs.condition ?? null });
+    }
+  }
+  return out;
+}
+
+// 🌊 洪水予報電文を下書きへ変換する。必須部 (標題・発表日時・予報区域)
+// が読めなければ null
+export function parseFloodTelegram(xml: string): FloodDraft | null {
+  const t = parseTelegramParts(xml);
+  if (!t || !t.reportDateTime) return null;
+  // 📌 予報区域の Information が種別と区域名の正本 (解説の構成どおり)
+  const areaInfo =
+    t.headlineInfos.find((i) => i.type.includes("予報区域")) ?? t.headlineInfos[0];
+  const areaItem = areaInfo?.items[0];
+  const area = areaItem?.areas[0]?.name ?? "";
+  const category = areaItem?.kindName ?? "";
+  if (!area || !category) return null;
+  const riverInfo = t.headlineInfos.find((i) => i.type === "指定河川洪水予報（河川）");
+  const rivers = riverInfo
+    ? [...new Set(riverInfo.items.flatMap((it) => it.areas.map((a) => a.name)))]
+    : [];
+  const river = rivers[0] ?? area;
+  const office = t.publishingOffice || t.editorialOffice;
+  // 📍 観測所: 主文 Item の Stations を正とし、水位情報の現況を突き合わせる
+  const stations: FloodStation[] = [];
+  const seenStation = new Set<string>();
+  const levels = t.body ? floodWaterLevels(t.body) : new Map<string, { level: string; condition: string | null }>();
+  if (t.body) {
+    for (const st of descendants(t.body, "Station")) {
+      const name = childText(st, "Name");
+      if (!name || seenStation.has(name)) continue;
+      seenStation.add(name);
+      const lv = levels.get(name);
+      stations.push({ name, waterLevel: lv?.level ?? null, condition: lv?.condition ?? null });
+    }
+  }
+  const categoryCode = areaItem?.kindCode ?? "";
+  return {
+    kind: "flood",
+    key: `flood:${office}:${river}:${area}`,
+    office,
+    river,
+    rivers: rivers.length > 0 ? rivers : [river],
+    area,
+    category,
+    categoryCode,
+    severity: floodSeverity(categoryCode, category),
+    // 📌 解除は種別コード 10、または種別名が「〜解除」で終わる形
+    // (「氾濫注意情報 (警戒情報解除)」は格下げであり解除ではない)
+    cancelled: categoryCode === "10" || /解除$/.test(category),
+    reportDatetime: t.reportDateTime,
+    time: t.reportDateTime,
+    title: t.headTitle,
+    headline: t.headlineText,
+    text: bodyTextOf(t.body),
+    stations,
+  };
+}
+
+// ------------------------------------------
+// 🏔️ 土砂災害警戒情報 (VXWW50) の変換
+// ------------------------------------------
+// 📌 完全集合型: Body/Warning が都道府県内の全市町村を列挙し、各 Item の
+// Kind が 警戒 / 解除 / なし を示す。Headline の Information は差分
+// (今回変わった市町村) のみのため集合の正本には使わない。ここでは
+// 「現在警戒中の市町村」の下書き一覧と、差分計算のスコープになる
+// 都道府県名を返す。警戒中が0件 (全解除) でも都道府県名は返し、
+// スナップショット側で解除を生成できるようにする
+export interface SedimentTelegram {
+  prefName: string;
+  drafts: SedimentDraft[];
+}
+
+// 🏔️ 土砂災害警戒情報の電文を、有効集合の下書き一覧 + スコープへ変換する
+export function parseSedimentTelegram(xml: string): SedimentTelegram | null {
+  const t = parseTelegramParts(xml);
+  if (!t || !t.body || !t.reportDateTime) return null;
+  const targetArea = firstDescendant(t.body, "TargetArea");
+  const prefName = targetArea ? childText(targetArea, "Name") : "";
+  if (!prefName) return null;
+  const warning = firstDescendant(t.body, "Warning");
+  const drafts: SedimentDraft[] = [];
+  if (warning) {
+    for (const item of warning.children.filter((c) => c.name === "Item")) {
+      const kind = childOf(item, "Kind");
+      const kindName = kind ? childText(kind, "Name") : "";
+      if (kindName !== "警戒") continue; // 📌 警戒中のみが有効集合の要素
+      const areaNode = childOf(item, "Area");
+      const cityName = areaNode ? childText(areaNode, "Name") : "";
+      if (!cityName) continue;
+      // 📍 市町村コード (Area/Code) も保持する。地図表示で市町村
+      // マスターと引き合わせるためのキー (判断記録 15)
+      const cityCode = areaNode ? childText(areaNode, "Code").trim() : "";
+      drafts.push({
+        kind: "sediment",
+        key: `sediment:${prefName}:${cityName}`,
+        prefName,
+        cityName,
+        cityCode,
+        reportDatetime: t.reportDateTime,
+        time: t.reportDateTime,
+        headline: t.headlineText,
+        released: false,
+      });
+    }
+  }
+  return { prefName, drafts };
+}
+
+// ------------------------------------------
+// ⚠️ 気象警報・注意報 (VPWW53) の変換
+// ------------------------------------------
+// 📌 完全集合型: Body の Warning のうち type が「一次細分区域等」を
+// 含むブロックが、官署管内の一次細分区域ごとの完全な現況を持つ
+// (Headline は今回の差分のみのため集合の正本には使わない)。
+// 1電文 = 1官署分のスナップショットで、下書きが0件 (全区域で有効な
+// 警報・注意報なし) でも官署コードと発表日時は返し、スナップ
+// ショット側で解除を生成できるようにする (土砂と同じ作法)。
+// 種別の写像は旧 bosai 警報 JSON 変換 (廃止) と同じ規則:
+// - Kind の Code / Name は旧 JSON と同じ空間。Name は電文の表記を
+//   そのまま使い、欠けていればコード表から補う。コード表に無い
+//   コードは落とさず「その他の警報・注意報（コードXX）」にする
+// - Status が「解除」「発表警報・注意報はなし」の種別は有効集合に
+//   入れない (Code を持たない「なし」だけの Kind もここで落ちる)。
+//   Status が空・欠落の種別は継続中として扱う (旧変換と同じ)
+// - 同一区域で同名の種別が重なれば重要度の高い方を残し、並びは
+//   重要度降順 → 名称順 (旧変換と同じ)
+// - 区域名は電文の Area/Name をそのまま使う (一次細分区域名は
+//   class10s の名称と一致するため、area.json の解決は不要になった)
+export interface WarningTelegram {
+  // 🏢 発表官署コード (ファイル名末尾。変換へ渡されたものをそのまま返す)
+  officeCode: string;
+  // 🕐 電文の発表日時 (ISO 8601 原表記)。全解除の電文でも鮮度判定の
+  // 軸になるため、下書きが無くても返す
+  reportDatetime: string;
+  drafts: WarningDraft[];
+}
+
+// ⚠️ 警報・注意報の電文を、官署単位の有効集合の下書き一覧へ変換する
+export function parseWarningTelegram(xml: string, officeCode: string): WarningTelegram | null {
+  const t = parseTelegramParts(xml);
+  if (!t || !t.body || !t.reportDateTime) return null;
+  // 📌 一次細分区域のブロックだけが対象。府県予報区等 (都道府県単位)
+  // や市町村等のブロックは粒度が違うため使わない
+  const primary = t.body.children
+    .filter((c) => c.name === "Warning")
+    .find((w) => (w.attrs.type ?? "").includes("一次細分区域等"));
+  if (!primary) return null;
+  const prefName = OFFICE_PREF_NAMES.get(officeCode) ?? "";
+  const drafts: WarningDraft[] = [];
+  for (const item of primary.children.filter((c) => c.name === "Item")) {
+    const areaNode = childOf(item, "Area");
+    const areaCode = areaNode ? childText(areaNode, "Code") : "";
+    if (!areaCode) continue;
+    const found = new Map<string, WarningEntry>();
+    for (const kindNode of item.children.filter((c) => c.name === "Kind")) {
+      const code = childText(kindNode, "Code");
+      // 📌 Code を持たない Kind は「発表警報・注意報はなし」の表明のみ
+      if (!code) continue;
+      const status = childText(kindNode, "Status");
+      if (status === "解除" || status === "発表警報・注意報はなし") continue;
+      const name =
+        childText(kindNode, "Name") || JMA_WARNING_CODES[code] || `その他の警報・注意報（コード${code}）`;
+      const entry: WarningEntry = { code, name, status, severity: warningSeverity(code, name) };
+      const prev = found.get(name);
+      if (!prev || entry.severity > prev.severity) found.set(name, entry);
+    }
+    if (found.size === 0) continue; // 📌 有効な種別が残らない区域は下書きにしない
+    const warnings = [...found.values()].sort(
+      (a, b) => b.severity - a.severity || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0),
+    );
+    const areaName = areaNode ? childText(areaNode, "Name") : "";
+    drafts.push({
+      kind: "warning",
+      key: `warning:${officeCode}:${areaCode}`,
+      officeCode,
+      prefName,
+      areaCode,
+      areaName: areaName || `区域 ${areaCode}`,
+      reportDatetime: t.reportDateTime,
+      headline: t.headlineText,
+      warnings,
+      maxSeverity: warnings.reduce((m, w) => Math.max(m, w.severity), 0),
+      time: t.reportDateTime,
+      released: false,
+    });
+  }
+  return { officeCode, reportDatetime: t.reportDateTime, drafts };
+}
+
+// ------------------------------------------
+// 🌪️ 竜巻注意情報 (VPHW50 / VPHW51) の変換
+// ------------------------------------------
+export function parseTornadoTelegram(xml: string, code: string): TornadoDraft | null {
+  const t = parseTelegramParts(xml);
+  if (!t || !t.reportDateTime) return null;
+  // 🏢 発表官署は技術情報により PublishingOffice が「気象庁」に統一される
+  // ため、実編集官署である EditorialOffice を軸にする
+  const office = t.editorialOffice || t.publishingOffice;
+  if (!office) return null;
+  // 📍 対象地域は Headline の最初の Information (発表細分) の Areas
+  const areas = t.headlineInfos[0]
+    ? [...new Set(t.headlineInfos[0].items.flatMap((it) => it.areas.map((a) => a.name)))]
+    : [];
+  return {
+    kind: "tornado",
+    key: `tornado:${office}:${t.reportDateTime}`,
+    office,
+    areas,
+    reportDatetime: t.reportDateTime,
+    time: t.reportDateTime,
+    validUntil: t.validDateTime,
+    headline: t.headlineText,
+    text: bodyTextOf(t.body),
+    // 👀 目撃情報付きはコード VPHW51 (標題にも「目撃情報付き」が入る)
+    witnessed: code === "VPHW51" || t.controlTitle.includes("目撃"),
+  };
+}
+
+// ------------------------------------------
+// 🌧️ 記録的短時間大雨情報 (VPOA50) の変換
+// ------------------------------------------
+// 📌 雨量は見出し文の定型から抽出する。文面の区別: 観測 (アメダス等) は
+// 「<地点>で<数値>ミリ」、解析雨量は「<地点>付近で約<数値>ミリ」と
+// 「付近」「約」が付く
+export function parseRecordRainTelegram(xml: string): RecordRainDraft | null {
+  const t = parseTelegramParts(xml);
+  if (!t || !t.reportDateTime) return null;
+  const office = t.editorialOffice || t.publishingOffice;
+  if (!office) return null;
+  const areas = t.headlineInfos[0]
+    ? [...new Set(t.headlineInfos[0].items.flatMap((it) => it.areas.map((a) => a.name)))]
+    : [];
+  let station: string | null = null;
+  let rainfallMm: number | null = null;
+  let rainfallLabel: string | null = null;
+  let rainfallType: RecordRainDraft["rainfallType"] = null;
+  const m = /([^\s　]+?)で(約)?([０-９0-9]+)\s*ミリ/.exec(t.headlineText);
+  if (m) {
+    station = m[1];
+    rainfallMm = Number(toHalfDigits(m[3]));
+    if (!Number.isFinite(rainfallMm)) rainfallMm = null;
+    rainfallLabel = `${m[2] ?? ""}${m[3]}ミリ`;
+    rainfallType = station.endsWith("付近") || m[2] ? "analysis" : "observed";
+  }
+  return {
+    kind: "record-rain",
+    key: `record-rain:${office}:${t.reportDateTime}`,
+    office,
+    areas,
+    station,
+    rainfallMm,
+    rainfallLabel,
+    rainfallType,
+    reportDatetime: t.reportDateTime,
+    time: t.reportDateTime,
+    headline: t.headlineText,
+    text: bodyTextOf(t.body),
+  };
+}
+
+// ------------------------------------------
+// 🌧️ 顕著な大雨に関する情報 (線状降水帯) の変換
+// ------------------------------------------
+// 📌 気象情報電文 (VPZJ50 / VPCJ50 / VPFJ50) のうち、標題が
+// 「顕著な大雨に関する〜」のもの、または見出しに「顕著な大雨に関する」
+// を含むものだけが対象。それ以外は null を返し取り込まない
+export function parseLinearRainTelegram(xml: string): LinearRainDraft | null {
+  const t = parseTelegramParts(xml);
+  if (!t || !t.reportDateTime) return null;
+  if (!t.headTitle.includes("顕著な大雨") && !t.headlineText.includes("顕著な大雨に関する")) {
+    return null;
+  }
+  const office = t.publishingOffice || t.editorialOffice;
+  if (!office) return null;
+  const areas = t.headlineInfos[0]
+    ? [...new Set(t.headlineInfos[0].items.flatMap((it) => it.areas.map((a) => a.name)))]
+    : [];
+  return {
+    kind: "linear-rain",
+    key: `linear-rain:${office}:${t.reportDateTime}`,
+    office,
+    title: t.headTitle,
+    areas,
+    reportDatetime: t.reportDateTime,
+    time: t.reportDateTime,
+    headline: t.headlineText,
+    text: bodyTextOf(t.body),
+  };
+}
+
+// ------------------------------------------
+// 🌦️ 気象情報 (顕著な大雨以外) の変換 → weather-info
+// ------------------------------------------
+// 📌 気象情報電文の振り分け: 顕著な大雨に関する情報は
+// parseLinearRainTelegram が優先して linear-rain として取り込み
+// (従来どおり)、残りをここで weather-info として取り込む。
+// 📌 スコープの線引き (意図的な除外): 標題に「気象解説情報」を
+// 含む電文 (日々の府県気象解説情報) は定常的な解説であり、災害性
+// のある気象情報とは性質が違うため取り込まない (null を返す)。
+// 既存フィクスチャ jma-xml-vpfj50-weather.xml (標題「宮古島地方
+// 気象解説情報」) はこの除外で null になることが仕様である
+export function weatherInfoCategory(title: string): WeatherInfoCategory {
+  if (title.includes("早期天候")) return "早期天候";
+  if (title.includes("大雪") || title.includes("暴風雪")) return "大雪・暴風雪";
+  if (title.includes("台風第")) return "台風";
+  if (title.includes("大雨")) return "大雨";
+  if (title.includes("高温")) return "高温";
+  if (title.includes("低温")) return "低温";
+  if (title.includes("少雨")) return "少雨";
+  return "その他";
+}
+
+export function parseWeatherInfoTelegram(xml: string): WeatherInfoDraft | null {
+  const t = parseTelegramParts(xml);
+  if (!t || !t.reportDateTime) return null;
+  // 📌 定常解説 (気象解説情報) は意図的に対象外とする (上記コメント)
+  if (t.headTitle.includes("気象解説情報")) return null;
+  const office = t.publishingOffice || t.editorialOffice;
+  if (!office) return null;
+  const areas = t.headlineInfos[0]
+    ? [...new Set(t.headlineInfos[0].items.flatMap((it) => it.areas.map((a) => a.name)))]
+    : [];
+  return {
+    kind: "weather-info",
+    key: `weather-info:${office}:${t.reportDateTime}`,
+    office,
+    title: t.headTitle,
+    category: weatherInfoCategory(t.headTitle),
+    areas,
+    reportDatetime: t.reportDateTime,
+    time: t.reportDateTime,
+    headline: t.headlineText,
+    text: bodyTextOf(t.body),
+  };
+}
+
+// ------------------------------------------
+// 🌏 地震関連の臨時・解説情報 (VYSE50〜52 / VYSE60) の変換
+// ------------------------------------------
+// 📌 線状降水帯 (parseLinearRainTelegram) と同じ平文電文の作法:
+// Control / Head / Body の共通部から標題・見出し・本文を取り、
+// 同一視キーは「発表官署 + 発表日時」で作る。category はコードで
+// 決まり、keyword は VYSE50 (臨時情報) の標題に含まれる場合だけ
+// 抽出する (解説情報・後発地震注意情報には付けない)
+export function quakeAdvisoryCategoryOf(code: string): QuakeAdvisoryCategory | null {
+  switch (code) {
+    case "VYSE50": return "nankai-temporary";
+    case "VYSE51": case "VYSE52": return "nankai-commentary";
+    case "VYSE60": return "hokkaido-sanriku";
+    default: return null;
+  }
+}
+
+// 📌 臨時情報のキーワード候補 (標題の表記そのまま)
+const QUAKE_ADVISORY_KEYWORDS = ["巨大地震警戒", "巨大地震注意", "調査中", "調査終了"] as const;
+
+export function parseQuakeAdvisoryTelegram(xml: string, code: string): QuakeAdvisoryDraft | null {
+  const category = quakeAdvisoryCategoryOf(code);
+  if (!category) return null;
+  const t = parseTelegramParts(xml);
+  if (!t || !t.reportDateTime) return null;
+  const office = t.publishingOffice || t.editorialOffice;
+  if (!office) return null;
+  // 📌 キーワードは VYSE50 の標題 (Head/Title、無ければ Control/Title)
+  // に含まれる場合だけ抽出する
+  let keyword: string | null = null;
+  if (code === "VYSE50") {
+    keyword =
+      QUAKE_ADVISORY_KEYWORDS.find((k) => t.headTitle.includes(k) || t.controlTitle.includes(k)) ?? null;
+  }
+  return {
+    kind: "quake-advisory",
+    key: `quake-advisory:${office}:${t.reportDateTime}`,
+    category,
+    keyword,
+    office,
+    title: t.headTitle,
+    headline: t.headlineText,
+    text: bodyTextOf(t.body),
+    reportDatetime: t.reportDateTime,
+    time: t.reportDateTime,
+  };
+}
+
+// ------------------------------------------
+// 🌋 火山系 (VFVO**) の変換
+// ------------------------------------------
+// 📌 分類は Control/Title から判別する (電文対応: VFVO56=噴火速報 /
+// VFVO50=噴火警報・予報 / VFVO53・54・55=降灰予報 / VFVO51=解説情報 /
+// VFVO52=観測報 / VFVO60=推定噴煙流向報)。コードより標題の方が利用者
+// 向けの分類として安定するため標題を正とし、読めない場合はコードで
+// 補う
+export function volcanoCategory(controlTitle: string, code: string): VolcanoCategory {
+  if (controlTitle.includes("噴火速報")) return "噴火速報";
+  if (controlTitle.includes("噴火警報") || controlTitle.includes("噴火予報")) return "噴火警報・予報";
+  if (controlTitle.includes("降灰予報")) return "降灰予報";
+  if (controlTitle.includes("解説情報")) return "解説情報";
+  if (controlTitle.includes("観測報")) return "観測報";
+  if (controlTitle.includes("推定噴煙流向報")) return "推定噴煙流向報";
+  switch (code) {
+    case "VFVO56": return "噴火速報";
+    case "VFVO50": return "噴火警報・予報";
+    case "VFVO53": case "VFVO54": case "VFVO55": return "降灰予報";
+    case "VFVO51": return "解説情報";
+    case "VFVO52": return "観測報";
+    case "VFVO60": return "推定噴煙流向報";
+    default: return "その他";
+  }
+}
+
+// 🌋 噴火警戒レベルを抽出する。対象火山の Kind 名 (「レベル３
+// (入山規制)」) を優先し、無ければ見出し・標題の
+// 「噴火警戒レベル３(火口周辺規制)」表記から取る
+function volcanoLevel(
+  body: XmlNode | null,
+  headline: string,
+  title: string,
+): { level: number | null; levelName: string | null } {
+  const re = /レベル\s*([1-5１-５])\s*(?:（([^）]+)）)?/;
+  if (body) {
+    for (const kind of descendants(body, "Kind")) {
+      const m = re.exec(childText(kind, "Name"));
+      if (m) {
+        return { level: Number(toHalfDigits(m[1])), levelName: m[2] ?? null };
+      }
+    }
+  }
+  const m = re.exec(headline) ?? re.exec(title);
+  if (m) return { level: Number(toHalfDigits(m[1])), levelName: m[2] ?? null };
+  return { level: null, levelName: null };
+}
+
+// 📍 ISO 6709 形式の座標表記 ("+3135.55+13039.40+1117/") を10進数の
+// 緯度経度へ変換する。気象庁電文の Coordinate は「符号+度(2〜3桁)+
+// 分(2桁+小数)」の連結で、末尾に標高が続くことがある (標高は捨てる)。
+// 読めない・範囲外の値は null に倒し、NaN を残さない。精度は小数
+// 4桁 (約11m) に丸める (判断記録 15)
+export function parseIso6709Coordinate(text: string): { lat: number; lon: number } | null {
+  const m = /^([+-])(\d+(?:\.\d+)?)([+-])(\d+(?:\.\d+)?)(?:[+-]\d+(?:\.\d+)?)?\/?$/.exec(
+    (text ?? "").trim(),
+  );
+  if (!m) return null;
+  // 📍 度と分への分解: 整数部の末尾2桁が分、残りが度 (緯度は度2桁、
+  // 経度は度3桁だが、この規則なら両方を同じ手順で読める)
+  const toDecimal = (sign: string, digits: string): number | null => {
+    const dot = digits.indexOf(".");
+    const intPart = dot >= 0 ? digits.slice(0, dot) : digits;
+    const fracPart = dot >= 0 ? digits.slice(dot) : "";
+    if (intPart.length < 3) return null;
+    const deg = Number(intPart.slice(0, -2));
+    const min = Number(intPart.slice(-2) + fracPart);
+    if (!Number.isFinite(deg) || !Number.isFinite(min) || min >= 60) return null;
+    const v = deg + min / 60;
+    return sign === "-" ? -v : v;
+  };
+  const lat = toDecimal(m[1], m[2]);
+  const lon = toDecimal(m[3], m[4]);
+  if (lat === null || lon === null) return null;
+  if (lat < -90 || lat > 90 || lon < -180 || lon > 180) return null;
+  const round4 = (v: number): number => Math.round(v * 10000) / 10000;
+  return { lat: round4(lat), lon: round4(lon) };
+}
+
+// 🌋 噴火の構造化詳細 (噴火時刻・火口名) を VolcanoInfo から取る。
+// 観測報・噴火速報・推定噴煙流向報が持ち、どちらも無ければ null
+function volcanoEruption(body: XmlNode): VolcanoEruptionInfo | null {
+  const time = descendants(body, "EventDateTime")[0]?.text.trim() ?? "";
+  const craterName = descendants(body, "CraterName")[0]?.text.trim() ?? "";
+  if (time === "" && craterName === "") return null;
+  return { time: time !== "" ? time : null, craterName: craterName !== "" ? craterName : null };
+}
+
+// 🌋 噴煙の構造化詳細 (流向・火口上高度) を ColorPlume から取る。
+// 推定噴煙流向報 (VFVO60) のみが持ち、どちらも無ければ null。
+// heightText は本文組み立て用の原文表記 (判断記録 19 の行形式)
+function volcanoPlume(body: XmlNode): (VolcanoPlumeInfo & { heightText: string }) | null {
+  const direction = descendants(body, "PlumeDirection")[0];
+  const directionText = direction?.text.trim() || (direction?.attrs.description ?? "").trim();
+  const height = descendants(body, "PlumeHeightAboveCrater")[0];
+  const heightText =
+    (height?.attrs.description ?? "").trim() ||
+    (height?.text.trim() ? `${height.text.trim()}${(height.attrs.unit ?? "").trim()}` : "");
+  const heightRaw = height?.text.trim() ?? "";
+  const heightM = /^\d+(?:\.\d+)?$/.test(heightRaw) ? Number(heightRaw) : null;
+  if (directionText === "" && heightText === "") return null;
+  return {
+    direction: directionText !== "" ? directionText : null,
+    heightAboveCraterM: heightM,
+    heightText,
+  };
+}
+
+// 🌋 推定噴煙流向報 (VFVO60) の本文を構造化要素から組み立てる。
+// この電文は設計上散文を持たない (Headline の Text も Body の
+// Text も空要素。2026-11-30 桜島の実電文で確認) ため、散文の
+// 収集だけでは本文が空になり、下流 (Bot の Embed) には発表
+// 日時しか残らない。中身は VolcanoInfo (噴火時刻・火口名) と
+// VolcanoObservation の ColorPlume (噴煙の流向・噴煙高度) に
+// あるため、観測報の本文 ("火口：南岳山頂火口" 等) と同じ行
+// 形式へ起こす。値の無い行は出さず、全て無ければ空文字を返す
+// (判断記録 19)
+function plumeDirectionText(body: XmlNode): string {
+  const lines: string[] = [];
+  const eruption = volcanoEruption(body);
+  const m = eruption?.time ? /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/.exec(eruption.time) : null;
+  if (m) {
+    lines.push(`噴火日時：${Number(m[1])}年${Number(m[2])}月${Number(m[3])}日${m[4]}時${m[5]}分`);
+  }
+  if (eruption?.craterName) lines.push(`火口：${eruption.craterName}`);
+  const plume = volcanoPlume(body);
+  if (plume?.direction) lines.push(`噴煙の流向：${plume.direction}`);
+  if (plume?.heightText) lines.push(`噴煙高度：${plume.heightText}`);
+  return lines.join("\n");
+}
+
+// 🗾 降灰範囲ポリゴン (jmx_eb:Polygon) を頂点列へ変換する。
+// 表記は ISO 6709 と違い「符号つき10進数度」のペアを "/" で
+// 連ねたもの (属性 type="位置（度）"。例 "+32.3201+131.4400/…")。
+// 読めない頂点は捨て、3点未満なら範囲として成立しないため
+// 空配列を返す。精度は座標と同じ小数4桁に丸める
+export function parseAshfallPolygon(text: string): { lat: number; lon: number }[] {
+  const points: { lat: number; lon: number }[] = [];
+  for (const token of (text ?? "").split("/")) {
+    const m = /^([+-]\d+(?:\.\d+)?)([+-]\d+(?:\.\d+)?)$/.exec(token.trim());
+    if (!m) continue;
+    const lat = Number(m[1]);
+    const lon = Number(m[2]);
+    if (!Number.isFinite(lat) || !Number.isFinite(lon)) continue;
+    if (lat < -90 || lat > 90 || lon < -180 || lon > 180) continue;
+    const round4 = (v: number): number => Math.round(v * 10000) / 10000;
+    points.push({ lat: round4(lat), lon: round4(lon) });
+  }
+  return points.length >= 3 ? points : [];
+}
+
+// 🌋 降灰予報 (VFVO53 系) の構造化詳細を AshInfos から取る。
+// AshInfo (予報 N時間後) ごとに「降灰」Item の範囲ポリゴン・
+// 方向・到達距離・対象市町村を時間帯として保持し、「小さな
+// 噴石の落下」Item からは到達距離 (最大) と大きさを取る。
+// ポリゴンが1つも読めず噴石情報も無ければ null (判断記録 21)
+function volcanoAshfall(body: XmlNode): VolcanoAshfallInfo | null {
+  const windows: VolcanoAshfallWindow[] = [];
+  let ejectaDistanceKm: number | null = null;
+  let ejectaSizeCm: number | null = null;
+  const numberOrNull = (s: string): number | null => {
+    const t = toHalfDigits(s).trim();
+    return /^\d+(?:\.\d+)?$/.test(t) ? Number(t) : null;
+  };
+  for (const ashInfo of descendants(body, "AshInfo")) {
+    const startTime = childText(ashInfo, "StartTime");
+    const endTime = childText(ashInfo, "EndTime");
+    for (const item of ashInfo.children.filter((c) => c.name === "Item")) {
+      const kindName = childText(childOf(item, "Kind") ?? item, "Name");
+      const property = firstDescendant(item, "Property");
+      if (!property) continue;
+      if (kindName === "降灰") {
+        const polygonNode = firstDescendant(property, "Polygon");
+        const polygon = polygonNode ? parseAshfallPolygon(polygonNode.text) : [];
+        if (polygon.length === 0) continue;
+        const directionNode = firstDescendant(property, "PlumeDirection");
+        const directionText =
+          directionNode?.text.trim() || (directionNode?.attrs.description ?? "").trim();
+        const areas: string[] = [];
+        for (const areasNode of item.children.filter((c) => c.name === "Areas")) {
+          for (const a of areasNode.children.filter((c) => c.name === "Area")) {
+            const nm = childText(a, "Name");
+            if (nm && !areas.includes(nm)) areas.push(nm);
+          }
+        }
+        windows.push({
+          startTime,
+          endTime,
+          polygon,
+          direction: directionText !== "" ? directionText : null,
+          distanceKm: numberOrNull(childText(property, "Distance")),
+          areas,
+        });
+      } else if (kindName === "小さな噴石の落下") {
+        const d = numberOrNull(childText(property, "Distance"));
+        if (d !== null) ejectaDistanceKm = Math.max(ejectaDistanceKm ?? 0, d);
+        const size = numberOrNull(childText(property, "Size"));
+        if (size !== null && ejectaSizeCm === null) ejectaSizeCm = size;
+      }
+    }
+  }
+  if (windows.length === 0 && ejectaDistanceKm === null) return null;
+  return { windows, ejectaDistanceKm, ejectaSizeCm };
+}
+
+// 🌋 火山系電文を下書きへ変換する。火山名が読めなければ null
+export function parseVolcanoTelegram(xml: string, code: string): VolcanoDraft | null {
+  const t = parseTelegramParts(xml);
+  if (!t || !t.body || !t.reportDateTime) return null;
+  // 🌋 火山名は Areas (codeType="火山名") の Area が正本 (実電文で確認)。
+  // 同じ Area が火山コード (Code) と座標 (Coordinate、観測報では
+  // CraterCoordinate も) を常に持つため、併せて取る (判断記録 15)
+  let volcanoName = "";
+  let volcanoCode: string | null = null;
+  let lat: number | null = null;
+  let lon: number | null = null;
+  const cityAreas: string[] = [];
+  for (const areasNode of descendants(t.body, "Areas")) {
+    const codeType = areasNode.attrs.codeType ?? "";
+    const areaNodes = areasNode.children.filter((c) => c.name === "Area");
+    const names = areaNodes.map((a) => childText(a, "Name")).filter(Boolean);
+    if (codeType === "火山名" && !volcanoName && names.length > 0) {
+      volcanoName = names[0];
+      const areaNode = areaNodes.find((a) => childText(a, "Name") === volcanoName) ?? areaNodes[0];
+      const codeText = childText(areaNode, "Code").trim();
+      volcanoCode = codeText !== "" ? codeText : null;
+      // 📍 火口座標があれば実際の火口として優先し、読めない・無い
+      // 場合は火山の代表座標へフォールバックする
+      const crater = childText(areaNode, "CraterCoordinate").trim();
+      const representative = childText(areaNode, "Coordinate").trim();
+      const coord =
+        (crater !== "" ? parseIso6709Coordinate(crater) : null) ??
+        (representative !== "" ? parseIso6709Coordinate(representative) : null);
+      if (coord) {
+        lat = coord.lat;
+        lon = coord.lon;
+      }
+    }
+    if (codeType.includes("市町村")) {
+      for (const nm of names) if (!cityAreas.includes(nm)) cityAreas.push(nm);
+    }
+  }
+  if (!volcanoName) return null;
+  const { level, levelName } = volcanoLevel(t.body, t.headlineText, t.headTitle);
+  // 📝 本文は火山系 Body の本文要素 (Text のほか VolcanoActivity 等の
+  // 平文要素) を連結する
+  const textParts = [
+    ...descendants(t.body, "Text"),
+    ...descendants(t.body, "VolcanoHeadline"),
+    ...descendants(t.body, "VolcanoActivity"),
+    ...descendants(t.body, "VolcanoPrevention"),
+    ...descendants(t.body, "OtherObservation"),
+  ];
+  const category = volcanoCategory(t.controlTitle, code);
+  const proseText = joinTexts(textParts);
+  // 🌋 構造化詳細 (地図の図化用)。本文への組み立てとは別に
+  // 型付きで運ぶ (判断記録 21)。噴煙は推定噴煙流向報のみ、
+  // 降灰範囲は降灰予報のみが持つ
+  const plumeInfo = category === "推定噴煙流向報" ? volcanoPlume(t.body) : null;
+  return {
+    kind: "volcano",
+    key: `volcano:${volcanoName}:${category}:${t.reportDateTime}`,
+    volcanoName,
+    volcanoCode,
+    lat,
+    lon,
+    category,
+    level,
+    levelName,
+    areas: cityAreas.filter((a) => a !== volcanoName),
+    reportDatetime: t.reportDateTime,
+    time: t.reportDateTime,
+    title: t.headTitle,
+    headline: t.headlineText,
+    // 📌 推定噴煙流向報は散文を持たないため、散文が空なら
+    // 構造化要素から本文を組み立てる (判断記録 19)
+    text: proseText !== "" ? proseText : category === "推定噴煙流向報" ? plumeDirectionText(t.body) : "",
+    plume: plumeInfo
+      ? { direction: plumeInfo.direction, heightAboveCraterM: plumeInfo.heightAboveCraterM }
+      : null,
+    eruption: volcanoEruption(t.body),
+    ashfall: category === "降灰予報" ? volcanoAshfall(t.body) : null,
+  };
+}
