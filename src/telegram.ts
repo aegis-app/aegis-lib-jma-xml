@@ -39,6 +39,10 @@ export interface TelegramParts {
   publishingOffice: string;
   headTitle: string;
   reportDateTime: string;
+  // 🕐 対象時刻 (Head/TargetDateTime)。予報系電文 (府県天気予報・
+  // 海上予報・季節予報など) が持ち、警報系は発表日時と同値か
+  // 欠落する。欠落・空は null
+  targetDateTime: string | null;
   validDateTime: string | null;
   infoType: string;
   headlineText: string;
@@ -79,6 +83,7 @@ export function parseTelegramParts(xml: string): TelegramParts | null {
     }
   }
   const valid = childText(head, "ValidDateTime");
+  const target = childText(head, "TargetDateTime");
   return {
     root,
     controlTitle: childText(control, "Title"),
@@ -86,6 +91,7 @@ export function parseTelegramParts(xml: string): TelegramParts | null {
     publishingOffice: childText(control, "PublishingOffice"),
     headTitle: childText(head, "Title"),
     reportDateTime: childText(head, "ReportDateTime"),
+    targetDateTime: target || null,
     validDateTime: valid || null,
     infoType: childText(head, "InfoType"),
     headlineText: headline ? childText(headline, "Text") : "",

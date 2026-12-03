@@ -5,8 +5,8 @@
 `src/convert/jma-xml.ts` / `src/convert/xml.ts` の電文共通部 /
 `src/convert/jma.ts` の警報共通表から分離した経路ライブラリ
 (SPLIT-PLAN Stage 5、最後の経路分離)。Atom フィード (随時 /
-地震火山) をポーリングし、電文を9種別の下書きへ変換する、
-ファミリー最大の共有塊。
+地震火山 / 定時 / その他) をポーリングし、電文を13種別の
+下書きへ変換する、ファミリー最大の共有塊。
 
 担当種別と電文コード:
 
@@ -21,6 +21,14 @@
 | weather-info (気象情報) | 同上コード + 早期天候情報 VPZI50 / VPCI50 / VPFI50 のうち顕著な大雨以外 (定常の気象解説情報は意図的に対象外) |
 | volcano (火山系) | VFVO** (噴火速報 / 噴火警報・予報 / 降灰予報 / 解説情報 / 観測報 / 推定噴煙流向報) |
 | quake-advisory (地震関連の臨時・解説情報) | VYSE50 / VYSE51 / VYSE52 / VYSE60 |
+| marine-warning (海上警報) | VPZU54 / VPZU53 (全般) / VPCU51 (地方)。VPZU52 は対象外 (DESIGN.md §3.1) |
+| marine-forecast (海上予報) | VPCY51 |
+| forecast (天気予報) | VPFD51 (府県天気予報) / VPFG50 (天気概況) / VPFW50 (週間天気予報) |
+| outlook (長期見通し) | VPFD60 / VPFD61 / VPFW60 (早期注意情報) / VPAW51 (早期天候情報) / VPZK50 / VPCK50 (季節予報) / VPZK70 / VPCK70 (2週間気温予報) |
+
+海上系は その他フィード、予報系は 定時フィードに現れる
+(定数 `JMA_XML_OTHER_FEED_URL` / `JMA_XML_REGULAR_FEED_URL`)。
+v0.2.0 の追加種別の設計判断は `DESIGN.md` 参照。
 
 - 変換 (`convert`): フィード entry の分類 (`classifyDataCode`)
   と、電文ごとの変換器。完全集合型の sediment / warning は
@@ -41,8 +49,10 @@
 - 警報共通表 (`tables`): 官署コード表 (全58官署)・警報
   コード表・重要度 (`warningSeverity`)。ハブの convert/jma.ts
   で台風変換と同居していた表の正の置き場 (判断記録 18)
-- 型 (`types`): 9種別の形は本パッケージが正 (封筒
-  `A2sEventBase` は aegis-lib-core)
+- 型 (`types`): 13種別の形は本パッケージが正 (封筒
+  `A2sEventBase` は aegis-lib-core)。ただし v0.2.0 の新4種別は
+  core の `EventKind` にまだ無いため、本パッケージ内で
+  `Omit<A2sEventBase, "kind">` により定義している
 
 依存: `aegis-lib-core` (汎用 XML パーサ・User-Agent)
 
@@ -75,5 +85,5 @@ if w is not None:
 ## テスト
 
 ```sh
-npm test   # tsc ビルド + node --test (47件、実フィクスチャ使用)
+npm test   # tsc ビルド + node --test (61件、実フィクスチャ使用)
 ```

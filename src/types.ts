@@ -1,9 +1,11 @@
 // ==========================================
 // 📦 aegis-lib-jma-xml の型: 気象庁防災情報XML 経路が出す下書きの形
 // ==========================================
-// 📌 ハブの types.ts から、本経路が担う9種別 (warning / flood /
+// 📌 ハブの types.ts から、本経路が担う種別 (warning / flood /
 // sediment / tornado / record-rain / linear-rain / volcano /
-// quake-advisory / weather-info) のイベント形を分離したもの。
+// quake-advisory / weather-info の9種別に、v0.2.0 で marine-warning /
+// marine-forecast / forecast / outlook の4種別を追加) のイベント形を
+// 分離したもの。
 // 封筒 (A2sEventBase) は aegis-lib-core が正。下書き (Draft) は
 // 封筒のうちストアが付けるフィールドを除いた形で、ハブ側の
 // EventDraft から本経路分だけを切り出した共用体が JmaXmlDraft
@@ -408,6 +410,185 @@ export interface WeatherInfoEvent extends A2sEventBase {
 
 
 // ------------------------------------------
+// 🚢 海上警報 (気象庁防災情報XML VPZU54 / VPZU53 / VPCU51、
+// その他フィード)
+
+// ------------------------------------------
+// 📌 v0.2.0 で追加した4種別 (marine-warning / marine-forecast /
+// forecast / outlook) は、aegis-lib-core の EventKind 共用体に
+// まだ無い。そのため封筒は A2sEventBase から kind だけを差し
+// 替えた JmaXmlNewKindBase を基底にする (core 側の EventKind
+// 拡張はハブ組み込みの段で行う。本パッケージの領分ではない)
+export type JmaXmlNewKindBase = Omit<A2sEventBase, "kind">;
+
+// 📌 同一視キーは "marine-warning:<電文コード>:<編集官署>:<発表
+// 日時>"。電文コードをキーに含めるのは、同日同時刻に同官署から
+// 定時 (VPZU54) と臨時 (VPZU53) が並行しうるため (forecast /
+// outlook も同じ理由でコードを含む)。対象の正本は Headline の
+// Information (Item = 種別 × 海域)。Body はじょう乱の詳細であり
+// 集合の正本には使わない
+export type MarineWarningCategory = "general" | "local";
+
+export interface MarineWarningEntry {
+  // ⚠️ 警報種別名 (海上強風警報 / 海上濃霧警報 / 海上着氷警報 /
+  // 海上風警報 / 海上波浪警報 等、電文の原文)
+  name: string;
+  // ⚠️ 警報種別コード (電文の原文)
+  code: string;
+  // 📍 その種別の対象海域名 (電文の Areas の文書順)
+  areas: string[];
+}
+
+export interface MarineWarningEvent extends JmaXmlNewKindBase {
+  kind: "marine-warning";
+  // 📌 電文の系統: VPZU54・VPZU53 (全般海上警報) = "general" /
+  // VPCU51 (地方海上警報) = "local"
+  category: MarineWarningCategory;
+  // 🏢 編集官署 (Control/EditorialOffice。地方海上警報では
+  // PublishingOffice が管区気象台になり粒度が落ちるため、
+  // 実発表官署である編集官署を正とする。欠落時は PublishingOffice)
+  office: string;
+  // 📢 標題 (Head/Title。例「全般海上警報」「長崎海上気象」)
+  title: string;
+  // 📍 対象海域の和集合 (warnings の areas を文書順に統合)
+  areas: string[];
+  // ⚠️ 発表中の海上警報 (Headline の Item の文書順)
+  warnings: MarineWarningEntry[];
+  // 🕐 発表日時 (Head/ReportDateTime の ISO 8601 原表記)
+  reportDatetime: string;
+  // 🕐 代表時刻 (= reportDatetime)
+  time: string;
+  // 🕐 有効期限 (Head/ValidDateTime)。無ければ null
+  validUntil: string | null;
+  // 📢 見出し文。Headline/Text は海上系では空のため、warnings
+  // から決定的に生成する (種別ごとに海域をまとめ
+  // 「海上強風警報（日本海、黄海）」の形を「、」で連結する。
+  // warnings が空なら標題にフォールバック)
+  headline: string;
+  // 📝 本文 (Body の Text を連結したもの。持たない電文では "")
+  text: string;
+}
+
+// ------------------------------------------
+// 🚢 海上予報 (気象庁防災情報XML VPCY51、その他フィード)
+
+// ------------------------------------------
+// 📌 同一視キーは "marine-forecast:<電文コード>:<編集官署>:
+// <発表日時>"。予報海域は Body の Item/Area 名の和集合 (文書順)。
+// Body/Warning (地方海上警報発表状況) があれば、現在有効な警報を
+// warnings として併せて運ぶ (「海上警報なし」の Kind は落とす)
+export interface MarineForecastEvent extends JmaXmlNewKindBase {
+  kind: "marine-forecast";
+  // 🏢 編集官署 (海上警報と同じく EditorialOffice を正とする)
+  office: string;
+  // 📢 標題 (Head/Title。例「長崎海上気象」)
+  title: string;
+  // 📍 予報海域名 (Body の Area 名の和集合、文書順)
+  areas: string[];
+  // ⚠️ 予報時点で有効な海上警報 (Body/Warning の Item 順)。
+  // Warning ブロックが無ければ空配列
+  warnings: MarineWarningEntry[];
+  // 🕐 発表日時 (Head/ReportDateTime の ISO 8601 原表記)
+  reportDatetime: string;
+  // 🕐 代表時刻 (= reportDatetime)
+  time: string;
+  // 🕐 予報の対象時刻 (Head/TargetDateTime)。無ければ null
+  targetDateTime: string | null;
+  // 🕐 有効期限 (Head/ValidDateTime)。無ければ null
+  validUntil: string | null;
+  // 📢 見出し文 (Headline/Text。空なら標題)
+  headline: string;
+  // 📝 本文 (Body の Text を連結したもの。持たない電文では "")
+  text: string;
+}
+
+// ------------------------------------------
+// 🌤️ 天気予報 (気象庁防災情報XML VPFD51 / VPFG50 / VPFW50、
+// 定時フィード)
+
+// ------------------------------------------
+// 📌 同一視キーは "forecast:<電文コード>:<編集官署>:<発表日時>"。
+// コードをキーに含めるのは、同官署・同時刻に府県天気予報と
+// 週間予報が並行発表されるため (実フィクスチャ: 名古屋地方
+// 気象台 11:00 の VPFW50 と各官署 11:00 の VPFD51)。詳細な
+// 時系列予報値 (天気・気温・降水確率の全要素) はイベントには
+// 展開せず、対象区域と概況文を運ぶ (利用側が全量を必要とする
+// 場合は電文そのものを参照する)
+export type ForecastCategory = "daily" | "overview" | "weekly";
+
+export interface ForecastEvent extends JmaXmlNewKindBase {
+  kind: "forecast";
+  // 📌 電文の系統: VPFD51 = "daily" (府県天気予報) /
+  // VPFG50 = "overview" (府県天気概況) / VPFW50 = "weekly"
+  // (府県週間天気予報)
+  category: ForecastCategory;
+  // 🏢 編集官署 (Control/EditorialOffice。欠落時は PublishingOffice)
+  office: string;
+  // 📢 標題 (Head/Title)
+  title: string;
+  // 📍 対象区域名 (Body の Area 名の和集合、文書順。概況には無い)
+  areas: string[];
+  // 🕐 発表日時 (Head/ReportDateTime の ISO 8601 原表記)
+  reportDatetime: string;
+  // 🕐 代表時刻 (= reportDatetime)
+  time: string;
+  // 🕐 予報の対象時刻 (Head/TargetDateTime)。無ければ null
+  targetDateTime: string | null;
+  // 🕐 有効期限 (Head/ValidDateTime)。無ければ null
+  validUntil: string | null;
+  // 📢 見出し文 (Headline/Text。空なら標題)
+  headline: string;
+  // 📝 本文 (Body の Text を連結したもの。天気概況の概況文が
+  // ここに入る。時系列のみの電文では "")
+  text: string;
+}
+
+// ------------------------------------------
+// 🔭 長期見通し (気象庁防災情報XML VPFD60 / VPFD61 / VPFW60 /
+// VPAW51 / VPZK50 / VPCK50 / VPZK70 / VPCK70、定時フィード)
+
+// ------------------------------------------
+// 📌 同一視キーは "outlook:<電文コード>:<編集官署>:<発表日時>"。
+// コードをキーに含めるのは、早期注意情報の VPFD60 (明日まで)
+// と VPFD61 (明後日まで) が同官署・同時刻に並行発表される
+// ため (実フィクスチャ: 室蘭地方気象台 2026-12-03 11:00 の
+// 両電文)。確率値の全表 (PossibilityRankOfWarningPart /
+// ClimateProbabilityValues / Comparison 等) はイベントには
+// 展開せず、対象区域と本文を運ぶ
+export type OutlookCategory = "possibility" | "early-weather" | "seasonal" | "two-week";
+
+export interface OutlookEvent extends JmaXmlNewKindBase {
+  kind: "outlook";
+  // 📌 電文の系統: VPFD60・VPFD61・VPFW60 = "possibility"
+  // (早期注意情報) / VPAW51 = "early-weather" (早期天候情報) /
+  // VPZK50・VPCK50 = "seasonal" (季節予報) / VPZK70・VPCK70
+  // = "two-week" (2週間気温予報)
+  category: OutlookCategory;
+  // 🏢 編集官署 (Control/EditorialOffice。欠落時は PublishingOffice)
+  office: string;
+  // 📢 標題 (Head/Title。早期注意情報では対象期間 (明日まで /
+  // 明後日まで / 明々後日以降) を含む原文)
+  title: string;
+  // 📍 対象区域名 (Body の Area 名の和集合、文書順)
+  areas: string[];
+  // 🕐 発表日時 (Head/ReportDateTime の ISO 8601 原表記)
+  reportDatetime: string;
+  // 🕐 代表時刻 (= reportDatetime)
+  time: string;
+  // 🕐 予報の対象時刻 (Head/TargetDateTime)。無ければ null
+  targetDateTime: string | null;
+  // 🕐 有効期限 (Head/ValidDateTime)。早期天候情報が持つ。
+  // 無ければ null
+  validUntil: string | null;
+  // 📢 見出し文 (Headline/Text。季節予報は原文を持ち、それ以外は
+  // 空のため標題にフォールバックする)
+  headline: string;
+  // 📝 本文 (Body の Text を連結したもの。確率表のみの電文では "")
+  text: string;
+}
+
+
+// ------------------------------------------
 // 📥 下書き (封筒のうちストアが付けるフィールドを除いた形)
 // ------------------------------------------
 export type WarningDraft = Omit<WarningEvent, "id" | "source" | "sources" | "receivedAt" | "updatedAt">;
@@ -419,6 +600,10 @@ export type LinearRainDraft = Omit<LinearRainEvent, "id" | "source" | "sources" 
 export type VolcanoDraft = Omit<VolcanoEvent, "id" | "source" | "sources" | "receivedAt" | "updatedAt">;
 export type QuakeAdvisoryDraft = Omit<QuakeAdvisoryEvent, "id" | "source" | "sources" | "receivedAt" | "updatedAt">;
 export type WeatherInfoDraft = Omit<WeatherInfoEvent, "id" | "source" | "sources" | "receivedAt" | "updatedAt">;
+export type MarineWarningDraft = Omit<MarineWarningEvent, "id" | "source" | "sources" | "receivedAt" | "updatedAt">;
+export type MarineForecastDraft = Omit<MarineForecastEvent, "id" | "source" | "sources" | "receivedAt" | "updatedAt">;
+export type ForecastDraft = Omit<ForecastEvent, "id" | "source" | "sources" | "receivedAt" | "updatedAt">;
+export type OutlookDraft = Omit<OutlookEvent, "id" | "source" | "sources" | "receivedAt" | "updatedAt">;
 
 // 📦 本経路がイベント型ドメインとして出す下書きの判別共用体
 // (ソースの JmaXmlPollResult.drafts の要素型)。完全集合型の
@@ -430,4 +615,8 @@ export type JmaXmlDraft =
   | LinearRainDraft
   | VolcanoDraft
   | QuakeAdvisoryDraft
-  | WeatherInfoDraft;
+  | WeatherInfoDraft
+  | MarineWarningDraft
+  | MarineForecastDraft
+  | ForecastDraft
+  | OutlookDraft;

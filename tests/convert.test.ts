@@ -21,8 +21,16 @@ import {
   classifyDataCode,
   extractOfficeCode,
   floodSeverity,
+  forecastCategoryOf,
+  marineWarningCategoryOf,
+  marineWarningHeadline,
+  outlookCategoryOf,
   parseFeedEntries,
   parseFloodTelegram,
+  parseForecastTelegram,
+  parseMarineForecastTelegram,
+  parseMarineWarningTelegram,
+  parseOutlookTelegram,
   parseAshfallPolygon,
   parseIso6709Coordinate,
   parseLinearRainTelegram,
@@ -92,6 +100,25 @@ describe("feed parsing and classification", () => {
     assert.equal(classifyDataCode("VPZI50"), "linear-rain-candidate");
     assert.equal(classifyDataCode("VPCI50"), "linear-rain-candidate");
     assert.equal(classifyDataCode("VPFI50"), "linear-rain-candidate");
+    // 🚢 海上警報・海上予報 (v0.2.0)。全般海上警報の正は VPZU54 で、
+    // 旧書式の並行配信 VPZU52 は対象外 (海上着氷警報を欠く)
+    assert.equal(classifyDataCode("VPZU54"), "marine-warning");
+    assert.equal(classifyDataCode("VPZU53"), "marine-warning");
+    assert.equal(classifyDataCode("VPZU52"), null);
+    assert.equal(classifyDataCode("VPCU51"), "marine-warning");
+    assert.equal(classifyDataCode("VPCY51"), "marine-forecast");
+    // 🌤️ 天気予報・長期見通し (v0.2.0)
+    assert.equal(classifyDataCode("VPFD51"), "forecast");
+    assert.equal(classifyDataCode("VPFG50"), "forecast");
+    assert.equal(classifyDataCode("VPFW50"), "forecast");
+    assert.equal(classifyDataCode("VPFD60"), "outlook");
+    assert.equal(classifyDataCode("VPFD61"), "outlook");
+    assert.equal(classifyDataCode("VPFW60"), "outlook");
+    assert.equal(classifyDataCode("VPAW51"), "outlook");
+    assert.equal(classifyDataCode("VPZK50"), "outlook");
+    assert.equal(classifyDataCode("VPCK50"), "outlook");
+    assert.equal(classifyDataCode("VPZK70"), "outlook");
+    assert.equal(classifyDataCode("VPCK70"), "outlook");
     assert.equal(classifyDataCode(""), null);
   });
 });
@@ -546,5 +573,260 @@ describe("warning telegram (VPWW53)", () => {
     assert.equal(parseWarningTelegram(fixture("jma-xml-vxww50-sediment.xml"), "150000"), null);
     assert.equal(parseWarningTelegram("not xml", "130000"), null);
     assert.equal(parseWarningTelegram("", "130000"), null);
+  });
+});
+
+// ------------------------------------------
+// 🚢 海上警報 (VPZU54 / VPCU51) — v0.2.0 で追加。フィクスチャは
+// 2026-12-03 に実フィード (その他) から取得した実電文
+// ------------------------------------------
+describe("marine warning telegram (VPZU54 / VPCU51)", () => {
+  test("general (VPZU54): headline items become warnings, headline is generated", () => {
+    const d = parseMarineWarningTelegram(fixture("jma-xml-vpzu54-marine-warning.xml"), "VPZU54");
+    assert.ok(d);
+    assert.equal(d.kind, "marine-warning");
+    assert.equal(d.category, "general");
+    // 🏢 編集官署 (気象庁本庁) がキーと office の正
+    assert.equal(d.key, "marine-warning:VPZU54:気象庁本庁:2026-12-03T05:25:00+09:00");
+    assert.equal(d.office, "気象庁本庁");
+    assert.equal(d.title, "全般海上警報");
+    assert.equal(d.warnings.length, 6);
+    assert.deepEqual(
+      d.warnings.map((w) => [w.name, w.code]),
+      [
+        ["海上強風警報", "21"],
+        ["海上強風警報", "21"],
+        ["海上濃霧警報", "11"],
+        ["海上濃霧警報", "11"],
+        ["海上着氷警報", "10"],
+        ["海上着氷警報", "10"],
+      ],
+    );
+    // 📌 海上着氷警報は VPZU54 (R08) にだけある項目。旧書式
+    // VPZU52 を正にすると欠落する (VPZU54 採用の根拠)
+    assert.ok(d.warnings.some((w) => w.name === "海上着氷警報"));
+    // 📢 見出しは種別ごとに海域をまとめて決定的に生成する
+    assert.equal(
+      d.headline,
+      "海上強風警報（低気圧）、海上濃霧警報（日本海、黄海、東シナ海、緯度経度領域）、海上着氷警報（オホーツク海、日本海、カムチャツカの東）",
+    );
+    assert.equal(d.validUntil, "2026-12-04T03:00:00+09:00");
+    assert.equal(d.time, "2026-12-03T05:25:00+09:00");
+  });
+
+  test("local (VPCU51): editorial office wins over the regional bureau", () => {
+    const d = parseMarineWarningTelegram(
+      fixture("jma-xml-vpcu51-marine-warning-nagasaki.xml"),
+      "VPCU51",
+    );
+    assert.ok(d);
+    assert.equal(d.category, "local");
+    // 🏢 PublishingOffice は福岡管区気象台だが、実発表官署である
+    // 編集官署 (長崎地方気象台) を正とする
+    assert.equal(d.office, "長崎地方気象台");
+    assert.equal(d.key, "marine-warning:VPCU51:長崎地方気象台:2026-12-03T05:35:00+09:00");
+    assert.deepEqual(
+      d.warnings.map((w) => [w.name, w.areas]),
+      [
+        ["海上風警報", ["長崎西海上"]],
+        ["海上濃霧警報", ["済州島西海上"]],
+        ["海上濃霧警報", ["長崎西海上"]],
+      ],
+    );
+    assert.deepEqual(d.areas, ["長崎西海上", "済州島西海上"]);
+    assert.equal(d.headline, "海上風警報（長崎西海上）、海上濃霧警報（済州島西海上、長崎西海上）");
+  });
+
+  test("local (VPCU51 okinawa): a single fog warning", () => {
+    const d = parseMarineWarningTelegram(
+      fixture("jma-xml-vpcu51-marine-warning-okinawa.xml"),
+      "VPCU51",
+    );
+    assert.ok(d);
+    assert.equal(d.office, "沖縄気象台");
+    assert.deepEqual(d.warnings, [{ name: "海上濃霧警報", code: "11", areas: ["東シナ海南部"] }]);
+    assert.equal(d.headline, "海上濃霧警報（東シナ海南部）");
+  });
+
+  test("category mapping, headline helper and junk handling", () => {
+    assert.equal(marineWarningCategoryOf("VPZU54"), "general");
+    assert.equal(marineWarningCategoryOf("VPZU53"), "general");
+    assert.equal(marineWarningCategoryOf("VPCU51"), "local");
+    assert.equal(marineWarningCategoryOf("VPZU52"), null);
+    assert.equal(marineWarningCategoryOf("VPWW53"), null);
+    // 📢 生成見出し: 同種別は海域を統合し、種別が無ければ
+    // フォールバックをそのまま返す
+    assert.equal(
+      marineWarningHeadline(
+        [
+          { name: "海上風警報", code: "20", areas: ["A"] },
+          { name: "海上風警報", code: "20", areas: ["B", "A"] },
+        ],
+        "fb",
+      ),
+      "海上風警報（A、B）",
+    );
+    assert.equal(marineWarningHeadline([], "fb"), "fb");
+    // 📌 対象外コード・解釈できない入力は null
+    assert.equal(
+      parseMarineWarningTelegram(fixture("jma-xml-vpzu54-marine-warning.xml"), "VPZU52"),
+      null,
+    );
+    assert.equal(parseMarineWarningTelegram("not xml", "VPZU54"), null);
+    assert.equal(parseMarineWarningTelegram("", "VPCU51"), null);
+  });
+});
+
+// ------------------------------------------
+// 🚢 海上予報 (VPCY51) — v0.2.0 で追加
+// ------------------------------------------
+describe("marine forecast telegram (VPCY51)", () => {
+  test("areas come from the body and active warnings ride along", () => {
+    const d = parseMarineForecastTelegram(fixture("jma-xml-vpcy51-marine-forecast.xml"), "VPCY51");
+    assert.ok(d);
+    assert.equal(d.kind, "marine-forecast");
+    assert.equal(d.key, "marine-forecast:VPCY51:長崎地方気象台:2026-12-03T07:00:00+09:00");
+    assert.equal(d.office, "長崎地方気象台");
+    assert.deepEqual(d.areas, ["済州島西海上", "長崎西海上", "女島南西海上", "九州西方海上"]);
+    // ⚠️ Body/Warning の有効な警報だけが入る (「海上警報なし」の
+    // 海域 女島南西海上 は Kind を持たないため warnings には無い)
+    assert.deepEqual(d.warnings, [
+      { name: "海上濃霧警報", code: "11", areas: ["済州島西海上"] },
+      { name: "海上風警報", code: "20", areas: ["長崎西海上"] },
+      { name: "海上濃霧警報", code: "11", areas: ["長崎西海上"] },
+    ]);
+    assert.equal(d.targetDateTime, "2026-12-03T07:00:00+09:00");
+    assert.equal(d.headline, "長崎海上気象"); // Headline/Text が空のため標題
+    assert.equal(parseMarineForecastTelegram("not xml", "VPCY51"), null);
+  });
+});
+
+// ------------------------------------------
+// 🌤️ 天気予報 (VPFD51 / VPFG50 / VPFW50) — v0.2.0 で追加。
+// フィクスチャは 2026-12-03 に実フィード (定時) から取得
+// ------------------------------------------
+describe("forecast telegrams (VPFD51 / VPFG50 / VPFW50)", () => {
+  test("daily (VPFD51): areas from the time-series items", () => {
+    const d = parseForecastTelegram(fixture("jma-xml-vpfd51-forecast.xml"), "VPFD51");
+    assert.ok(d);
+    assert.equal(d.kind, "forecast");
+    assert.equal(d.category, "daily");
+    assert.equal(d.key, "forecast:VPFD51:室蘭地方気象台:2026-12-03T11:00:00+09:00");
+    assert.deepEqual(d.areas, ["胆振地方", "日高地方"]);
+    assert.equal(d.targetDateTime, "2026-12-03T11:00:00+09:00");
+    assert.equal(d.headline, "胆振・日高地方府県天気予報");
+  });
+
+  test("overview (VPFG50): prose body, no areas", () => {
+    const d = parseForecastTelegram(fixture("jma-xml-vpfg50-forecast-overview.xml"), "VPFG50");
+    assert.ok(d);
+    assert.equal(d.category, "overview");
+    assert.deepEqual(d.areas, []);
+    assert.ok(d.text.startsWith("北海道付近は、３日は日本海から前線を伴った低気圧が近づき"));
+    assert.equal(d.headline, "天気概況");
+  });
+
+  test("weekly (VPFW50): category and target date, category mapping and junk", () => {
+    const d = parseForecastTelegram(fixture("jma-xml-vpfw50-forecast-weekly.xml"), "VPFW50");
+    assert.ok(d);
+    assert.equal(d.category, "weekly");
+    assert.equal(d.key, "forecast:VPFW50:名古屋地方気象台:2026-12-03T11:00:00+09:00");
+    assert.deepEqual(d.areas, ["愛知県"]);
+    assert.equal(d.targetDateTime, "2026-12-04T00:00:00+09:00");
+    assert.equal(forecastCategoryOf("VPFD51"), "daily");
+    assert.equal(forecastCategoryOf("VPFG50"), "overview");
+    assert.equal(forecastCategoryOf("VPFW50"), "weekly");
+    assert.equal(forecastCategoryOf("VPFD60"), null);
+    assert.equal(parseForecastTelegram(fixture("jma-xml-vpfd51-forecast.xml"), "VPFD60"), null);
+    assert.equal(parseForecastTelegram("not xml", "VPFD51"), null);
+  });
+});
+
+// ------------------------------------------
+// 🔭 長期見通し (早期注意情報 / 早期天候情報 / 季節予報 /
+// 2週間気温予報) — v0.2.0 で追加
+// ------------------------------------------
+describe("outlook telegrams (possibility / early-weather / seasonal / two-week)", () => {
+  test("possibility: VPFD60 and VPFD61 from one office at one time get distinct keys", () => {
+    const d60 = parseOutlookTelegram(fixture("jma-xml-vpfd60-outlook-possibility.xml"), "VPFD60");
+    const d61 = parseOutlookTelegram(fixture("jma-xml-vpfd61-outlook-possibility.xml"), "VPFD61");
+    assert.ok(d60);
+    assert.ok(d61);
+    assert.equal(d60.category, "possibility");
+    assert.equal(d61.category, "possibility");
+    // 📌 同官署・同時刻の並行発表でもキーが衝突しない (キーに
+    // 電文コードを含む理由。コード無しでは両方とも
+    // outlook:室蘭地方気象台:2026-12-03T11:00 になる)
+    assert.equal(d60.key, "outlook:VPFD60:室蘭地方気象台:2026-12-03T11:00:00+09:00");
+    assert.equal(d61.key, "outlook:VPFD61:室蘭地方気象台:2026-12-03T11:00:00+09:00");
+    assert.notEqual(d60.key, d61.key);
+    assert.deepEqual(d60.areas, ["胆振地方", "日高地方"]);
+    assert.ok(d60.text.includes("胆振地方では、４日までの期間内に"));
+    assert.ok(d61.text.includes("胆振地方では、５日までの期間内に"));
+  });
+
+  test("possibility (VPFW60): probability-table only telegram still converts", () => {
+    const d = parseOutlookTelegram(fixture("jma-xml-vpfw60-outlook-possibility.xml"), "VPFW60");
+    assert.ok(d);
+    assert.equal(d.category, "possibility");
+    assert.deepEqual(d.areas, ["鳥取県"]);
+    assert.equal(d.text, ""); // 確率表のみで散文 Text を持たない
+    assert.equal(d.headline, "鳥取県早期注意情報（明々後日以降）");
+    assert.equal(d.targetDateTime, "2026-12-05T00:00:00+09:00");
+  });
+
+  test("early-weather (VPAW51): valid-until is carried", () => {
+    const d = parseOutlookTelegram(fixture("jma-xml-vpaw51-outlook-early-weather.xml"), "VPAW51");
+    assert.ok(d);
+    assert.equal(d.category, "early-weather");
+    assert.equal(d.key, "outlook:VPAW51:鹿児島地方気象台:2026-11-30T14:30:00+09:00");
+    assert.deepEqual(d.areas, ["九州南部・奄美地方"]);
+    assert.equal(d.validUntil, "2026-12-05T14:30:00+09:00");
+    assert.ok(d.text.includes("５日平均地域気温平年差"));
+  });
+
+  test("seasonal (VPZK50 / VPCK50): original headline text is kept", () => {
+    const z = parseOutlookTelegram(fixture("jma-xml-vpzk50-outlook-seasonal.xml"), "VPZK50");
+    assert.ok(z);
+    assert.equal(z.category, "seasonal");
+    // 📢 季節予報は Headline/Text を持つ数少ない予報系電文。
+    // 原文をそのまま見出しにする
+    assert.equal(
+      z.headline,
+      "北日本では期間のはじめに、東・西日本と沖縄・奄美では期間の前半は気温がかなり高くなる見込みです。",
+    );
+    assert.ok(z.areas.includes("全国"));
+    assert.ok(z.areas.includes("北日本"));
+    assert.equal(z.targetDateTime, "2026-11-28T00:00:00+09:00");
+    const c = parseOutlookTelegram(fixture("jma-xml-vpck50-outlook-seasonal.xml"), "VPCK50");
+    assert.ok(c);
+    assert.equal(c.category, "seasonal");
+    assert.equal(c.office, "沖縄気象台");
+    assert.deepEqual(c.areas, ["沖縄地方"]);
+    assert.equal(c.headline, "期間の前半は、気温がかなり高くなる見込みです。");
+  });
+
+  test("two-week (VPZK70 / VPCK70) and category mapping", () => {
+    const z = parseOutlookTelegram(fixture("jma-xml-vpzk70-outlook-2week.xml"), "VPZK70");
+    assert.ok(z);
+    assert.equal(z.category, "two-week");
+    assert.deepEqual(z.areas, []); // 概況は散文のみで区域を持たない
+    assert.ok(z.text.includes("北海道地方の気温は"));
+    const c = parseOutlookTelegram(fixture("jma-xml-vpck70-outlook-2week.xml"), "VPCK70");
+    assert.ok(c);
+    assert.equal(c.category, "two-week");
+    assert.equal(c.areas.length, 16);
+    assert.ok(c.areas.includes("関東甲信地方"));
+    assert.equal(outlookCategoryOf("VPFD60"), "possibility");
+    assert.equal(outlookCategoryOf("VPFD61"), "possibility");
+    assert.equal(outlookCategoryOf("VPFW60"), "possibility");
+    assert.equal(outlookCategoryOf("VPAW51"), "early-weather");
+    assert.equal(outlookCategoryOf("VPZK50"), "seasonal");
+    assert.equal(outlookCategoryOf("VPCK50"), "seasonal");
+    assert.equal(outlookCategoryOf("VPZK70"), "two-week");
+    assert.equal(outlookCategoryOf("VPCK70"), "two-week");
+    assert.equal(outlookCategoryOf("VPFD51"), null);
+    assert.equal(parseOutlookTelegram(fixture("jma-xml-vpzk50-outlook-seasonal.xml"), "VPFD51"), null);
+    assert.equal(parseOutlookTelegram("not xml", "VPZK50"), null);
   });
 });

@@ -7,7 +7,10 @@
 // 変換する。対象は電文系ドメイン: 指定河川洪水予報 (VXKO**) /
 // 土砂災害警戒情報 (VXWW50) / 竜巻注意情報 (VPHW50・51) / 記録的
 // 短時間大雨情報 (VPOA50) / 顕著な大雨に関する情報 (VPZJ50・VPCJ50・
-// VPFJ50 の一部) / 火山系 (VFVO**) / 気象警報・注意報 (VPWW53)。
+// VPFJ50 の一部) / 火山系 (VFVO**) / 気象警報・注意報 (VPWW53) /
+// 海上警報 (VPZU54・VPCU51) / 海上予報 (VPCY51) / 天気予報
+// (VPFD51・VPFG50・VPFW50) / 長期見通し (VPFD60・VPFD61・VPFW60・
+// VPAW51・VPZK50・VPCK50・VPZK70・VPCK70)。
 // 取得と既読管理は source.ts の領分で、ここは純粋な変換だけを行う。
 // 📌 ハブの convert/jma-xml.ts から分離 (SPLIT-PLAN Stage 5)。
 import {
@@ -24,7 +27,15 @@ import { bodyTextOf, parseTelegramParts } from "./telegram.js";
 import type {
   FloodDraft,
   FloodStation,
+  ForecastCategory,
+  ForecastDraft,
   LinearRainDraft,
+  MarineForecastDraft,
+  MarineWarningCategory,
+  MarineWarningDraft,
+  MarineWarningEntry,
+  OutlookCategory,
+  OutlookDraft,
   QuakeAdvisoryCategory,
   QuakeAdvisoryDraft,
   RecordRainDraft,
@@ -115,6 +126,10 @@ export type JmaXmlClass =
   | "volcano"
   | "warning"
   | "quake-advisory"
+  | "marine-warning"
+  | "marine-forecast"
+  | "forecast"
+  | "outlook"
   | null;
 
 // 🏷️ データ種類コードを分類する。対象外コードは null (本文を取得しない)
@@ -143,6 +158,29 @@ export function classifyDataCode(code: string): JmaXmlClass {
   // トラフ地震関連解説情報 / VYSE60 = 北海道・三陸沖後発地震注意情報
   if (code === "VYSE50" || code === "VYSE51" || code === "VYSE52" || code === "VYSE60") {
     return "quake-advisory";
+  }
+  // 🚢 海上警報 (その他フィード): 全般海上警報の正は VPZU54
+  // (R08 書式)。VPZU52 は同じ内容の旧書式 (H29) 並行配信であり、
+  // 海上着氷警報の項目を欠くうえ二重取り込みになるため対象外
+  // (VPWW54 を外した判断記録 18 と同じ作法。2026-12-03 の同時
+  // 発行ペアで実比較済み)。VPZU53 (臨時) は VPZU54 と同一書式
+  // 系統 (公式仕様 No.12001) のため対象に含める
+  if (code === "VPZU54" || code === "VPZU53" || code === "VPCU51") return "marine-warning";
+  // 🚢 海上予報 (その他フィード)
+  if (code === "VPCY51") return "marine-forecast";
+  // 🌤️ 天気予報 (定時フィード): 府県天気予報 / 府県天気概況 /
+  // 府県週間天気予報
+  if (code === "VPFD51" || code === "VPFG50" || code === "VPFW50") return "forecast";
+  // 🔭 長期見通し (定時フィード): 早期注意情報 (VPFD60 = 明日
+  // まで / VPFD61 = 明後日まで / VPFW60 = 明後日以降) / 早期
+  // 天候情報 / 季節予報 / 2週間気温予報
+  if (
+    code === "VPFD60" || code === "VPFD61" || code === "VPFW60" ||
+    code === "VPAW51" ||
+    code === "VPZK50" || code === "VPCK50" ||
+    code === "VPZK70" || code === "VPCK70"
+  ) {
+    return "outlook";
   }
   return null;
 }
@@ -857,5 +895,217 @@ export function parseVolcanoTelegram(xml: string, code: string): VolcanoDraft | 
       : null,
     eruption: volcanoEruption(t.body),
     ashfall: category === "降灰予報" ? volcanoAshfall(t.body) : null,
+  };
+}
+
+// ------------------------------------------
+// 🚢 海上警報 (VPZU54 / VPZU53 / VPCU51) の変換
+// ------------------------------------------
+// 📌 対象の正本は Headline の Information (Item = 警報種別 ×
+// 対象海域)。Body はじょう乱 (低気圧等) の詳細であり集合の
+// 正本には使わない。Headline/Text は海上系では空のため、
+// 見出しは warnings から決定的に生成する (火山の推定噴煙
+// 流向報が構造化要素から本文を組み立てる作法と同じ)
+export function marineWarningCategoryOf(code: string): MarineWarningCategory | null {
+  switch (code) {
+    case "VPZU54": case "VPZU53": return "general";
+    case "VPCU51": return "local";
+    default: return null;
+  }
+}
+
+// 📢 海上警報の見出しを生成する: 種別ごとに海域を文書順に
+// まとめ、「海上強風警報（日本海、黄海）」の形を「、」で連結
+// する。種別が無ければフォールバックをそのまま返す
+export function marineWarningHeadline(entries: MarineWarningEntry[], fallback: string): string {
+  if (entries.length === 0) return fallback;
+  const byName = new Map<string, string[]>();
+  for (const e of entries) {
+    const arr = byName.get(e.name) ?? [];
+    for (const a of e.areas) if (!arr.includes(a)) arr.push(a);
+    byName.set(e.name, arr);
+  }
+  return [...byName.entries()]
+    .map(([name, areas]) => (areas.length > 0 ? `${name}（${areas.join("、")}）` : name))
+    .join("、");
+}
+
+// 🚢 海上警報の電文を下書きへ変換する。必須部 (発表日時・
+// 編集官署) が読めなければ null。警報種別が1件も無い電文
+// (全海域で警報なし) も、見出しを標題にして下書き化する
+// (変換失敗にして再試行を繰り返さないため)
+export function parseMarineWarningTelegram(xml: string, code: string): MarineWarningDraft | null {
+  const category = marineWarningCategoryOf(code);
+  if (!category) return null;
+  const t = parseTelegramParts(xml);
+  if (!t || !t.reportDateTime) return null;
+  // 🏢 実発表官署は編集官署 (地方海上警報の PublishingOffice は
+  // 管区気象台で粒度が落ちる。竜巻と同じ作法)
+  const office = t.editorialOffice || t.publishingOffice;
+  if (!office) return null;
+  const warnings: MarineWarningEntry[] = [];
+  for (const info of t.headlineInfos) {
+    for (const item of info.items) {
+      if (!item.kindName) continue;
+      warnings.push({
+        name: item.kindName,
+        code: item.kindCode,
+        areas: item.areas.map((a) => a.name),
+      });
+    }
+  }
+  const areas: string[] = [];
+  for (const w of warnings) {
+    for (const a of w.areas) if (!areas.includes(a)) areas.push(a);
+  }
+  return {
+    kind: "marine-warning",
+    key: `marine-warning:${code}:${office}:${t.reportDateTime}`,
+    category,
+    office,
+    title: t.headTitle,
+    areas,
+    warnings,
+    reportDatetime: t.reportDateTime,
+    time: t.reportDateTime,
+    validUntil: t.validDateTime,
+    headline: marineWarningHeadline(warnings, t.headlineText || t.headTitle),
+    text: bodyTextOf(t.body),
+  };
+}
+
+// ------------------------------------------
+// 📍 予報系電文の対象区域 (Body の Area 名の和集合・文書順)
+// ------------------------------------------
+// 📌 府県天気予報・海上予報・長期見通しはいずれも Item/Area
+// (または Areas/Area) で対象区域を列挙する。文書順に重複を
+// 除いて集めるのが共通の作法になる
+export function bodyAreaNames(body: XmlNode | null): string[] {
+  if (!body) return [];
+  const out: string[] = [];
+  for (const area of descendants(body, "Area")) {
+    const name = childText(area, "Name");
+    if (name && !out.includes(name)) out.push(name);
+  }
+  return out;
+}
+
+// ------------------------------------------
+// 🚢 海上予報 (VPCY51) の変換
+// ------------------------------------------
+// 📌 予報海域は Body の Area 名の和集合。Body/Warning (地方
+// 海上警報発表状況) があれば現在有効な警報も併せて運ぶ。
+// 種別名を持たない Kind は「海上警報なし」の表明のため落とす
+export function parseMarineForecastTelegram(xml: string, code: string): MarineForecastDraft | null {
+  const t = parseTelegramParts(xml);
+  if (!t || !t.reportDateTime) return null;
+  const office = t.editorialOffice || t.publishingOffice;
+  if (!office) return null;
+  const warnings: MarineWarningEntry[] = [];
+  const warningBlock = t.body?.children.find((c) => c.name === "Warning");
+  if (warningBlock) {
+    for (const item of warningBlock.children.filter((c) => c.name === "Item")) {
+      const areaNode = childOf(item, "Area");
+      const areaName = areaNode ? childText(areaNode, "Name") : "";
+      for (const kindNode of item.children.filter((c) => c.name === "Kind")) {
+        const name = childText(kindNode, "Name");
+        if (!name) continue;
+        warnings.push({
+          name,
+          code: childText(kindNode, "Code"),
+          areas: areaName ? [areaName] : [],
+        });
+      }
+    }
+  }
+  return {
+    kind: "marine-forecast",
+    key: `marine-forecast:${code}:${office}:${t.reportDateTime}`,
+    office,
+    title: t.headTitle,
+    areas: bodyAreaNames(t.body),
+    warnings,
+    reportDatetime: t.reportDateTime,
+    time: t.reportDateTime,
+    targetDateTime: t.targetDateTime,
+    validUntil: t.validDateTime,
+    headline: t.headlineText || t.headTitle,
+    text: bodyTextOf(t.body),
+  };
+}
+
+// ------------------------------------------
+// 🌤️ 天気予報 (VPFD51 / VPFG50 / VPFW50) の変換
+// ------------------------------------------
+export function forecastCategoryOf(code: string): ForecastCategory | null {
+  switch (code) {
+    case "VPFD51": return "daily";
+    case "VPFG50": return "overview";
+    case "VPFW50": return "weekly";
+    default: return null;
+  }
+}
+
+// 🌤️ 天気予報の電文を下書きへ変換する。必須部 (発表日時・
+// 編集官署) が読めなければ null
+export function parseForecastTelegram(xml: string, code: string): ForecastDraft | null {
+  const category = forecastCategoryOf(code);
+  if (!category) return null;
+  const t = parseTelegramParts(xml);
+  if (!t || !t.reportDateTime) return null;
+  const office = t.editorialOffice || t.publishingOffice;
+  if (!office) return null;
+  return {
+    kind: "forecast",
+    key: `forecast:${code}:${office}:${t.reportDateTime}`,
+    category,
+    office,
+    title: t.headTitle,
+    areas: bodyAreaNames(t.body),
+    reportDatetime: t.reportDateTime,
+    time: t.reportDateTime,
+    targetDateTime: t.targetDateTime,
+    validUntil: t.validDateTime,
+    headline: t.headlineText || t.headTitle,
+    text: bodyTextOf(t.body),
+  };
+}
+
+// ------------------------------------------
+// 🔭 長期見通し (VPFD60 / VPFD61 / VPFW60 / VPAW51 / VPZK50 /
+// VPCK50 / VPZK70 / VPCK70) の変換
+// ------------------------------------------
+export function outlookCategoryOf(code: string): OutlookCategory | null {
+  switch (code) {
+    case "VPFD60": case "VPFD61": case "VPFW60": return "possibility";
+    case "VPAW51": return "early-weather";
+    case "VPZK50": case "VPCK50": return "seasonal";
+    case "VPZK70": case "VPCK70": return "two-week";
+    default: return null;
+  }
+}
+
+// 🔭 長期見通しの電文を下書きへ変換する。必須部 (発表日時・
+// 編集官署) が読めなければ null
+export function parseOutlookTelegram(xml: string, code: string): OutlookDraft | null {
+  const category = outlookCategoryOf(code);
+  if (!category) return null;
+  const t = parseTelegramParts(xml);
+  if (!t || !t.reportDateTime) return null;
+  const office = t.editorialOffice || t.publishingOffice;
+  if (!office) return null;
+  return {
+    kind: "outlook",
+    key: `outlook:${code}:${office}:${t.reportDateTime}`,
+    category,
+    office,
+    title: t.headTitle,
+    areas: bodyAreaNames(t.body),
+    reportDatetime: t.reportDateTime,
+    time: t.reportDateTime,
+    targetDateTime: t.targetDateTime,
+    validUntil: t.validDateTime,
+    headline: t.headlineText || t.headTitle,
+    text: bodyTextOf(t.body),
   };
 }

@@ -265,3 +265,64 @@ test("警報ブートストラップ: 変換できない電文は既読にせず
   // ❌ 共有の既読集合を汚さない (定常ポーリングで再試行できる)
   assert.equal(source.seenCount, 0);
 });
+
+// ------------------------------------------
+// 🚢🌤️ その他・定時フィードの新種別 (v0.2.0): 海上警報・
+// 海上予報はその他フィード、天気予報・長期見通しは定時
+// フィードに現れる。VPZU52 は対象外コードとして本文を
+// 取得しないことも併せて固定する
+// ------------------------------------------
+test("JMA XML: その他・定時フィードの新種別が変換され、VPZU52 は取得しない", async () => {
+  const OTHER_URL = "https://www.data.jma.go.jp/developer/xml/feed/other.xml";
+  const REGULAR_URL = "https://www.data.jma.go.jp/developer/xml/feed/regular.xml";
+  const zu54 = "https://www.data.jma.go.jp/developer/xml/data/20261202202501_0_VPZU54_010000.xml";
+  const zu52 = "https://www.data.jma.go.jp/developer/xml/data/20261202202501_0_VPZU52_010000.xml";
+  const cy51 = "https://www.data.jma.go.jp/developer/xml/data/20261202211006_0_VPCY51_420000.xml";
+  const fd51 = "https://www.data.jma.go.jp/developer/xml/data/20261203014005_0_VPFD51_013000.xml";
+  const fd60 = "https://www.data.jma.go.jp/developer/xml/data/20261203014115_0_VPFD60_015000.xml";
+  const fd61 = "https://www.data.jma.go.jp/developer/xml/data/20261203014115_0_VPFD61_015000.xml";
+  const bodies: Record<string, string> = {
+    [zu54]: fixtureText("jma-xml-vpzu54-marine-warning.xml"),
+    [cy51]: fixtureText("jma-xml-vpcy51-marine-forecast.xml"),
+    [fd51]: fixtureText("jma-xml-vpfd51-forecast.xml"),
+    [fd60]: fixtureText("jma-xml-vpfd60-outlook-possibility.xml"),
+    [fd61]: fixtureText("jma-xml-vpfd61-outlook-possibility.xml"),
+  };
+  const feedOf = (urls: string[]): string =>
+    `<?xml version="1.0" encoding="UTF-8"?><feed xmlns="http://www.w3.org/2005/Atom">${urls
+      .map(
+        (u) =>
+          `<entry><title>電文</title><id>${u}</id><updated>2026-12-03T02:00:00Z</updated><link href="${u}"/></entry>`,
+      )
+      .join("")}</feed>`;
+  const fetched: string[] = [];
+  const source = new JmaXmlSource({
+    fetchText: async (url) => {
+      if (url === OTHER_URL) return feedOf([zu54, zu52, cy51]);
+      if (url === REGULAR_URL) return feedOf([fd51, fd60, fd61]);
+      fetched.push(url);
+      const body = bodies[url];
+      if (!body) throw new Error(`unexpected fetch: ${url}`);
+      return body;
+    },
+  });
+  const other = await source.pollFeed(OTHER_URL);
+  assert.deepEqual(
+    other.drafts.map((d) => d.kind),
+    ["marine-warning", "marine-forecast"],
+  );
+  assert.equal(other.failures.length, 0);
+  // 📌 VPZU52 (旧書式の並行配信) は分類で対象外のため本文を
+  // 取得しない (fetchedEntries は対象コードの2件だけ)
+  assert.equal(other.fetchedEntries, 2);
+  assert.ok(!fetched.includes(zu52));
+  const regular = await source.pollFeed(REGULAR_URL);
+  assert.deepEqual(
+    regular.drafts.map((d) => d.kind),
+    ["forecast", "outlook", "outlook"],
+  );
+  // 📌 VPFD60 / VPFD61 は同官署・同時刻でも別イベントになる
+  const outlookKeys = regular.drafts.filter((d) => d.kind === "outlook").map((d) => d.key);
+  assert.equal(new Set(outlookKeys).size, 2);
+  assert.equal(source.seenCount, 5);
+});

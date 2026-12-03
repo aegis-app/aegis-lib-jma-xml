@@ -2,7 +2,8 @@
 // 🌐 気象庁防災情報XML (PULL型) の取り込み
 // ==========================================
 // 📌 ハブの sources/jma-xml.ts から分離 (SPLIT-PLAN Stage 5)
-// 📌 気象庁が公開する Atom フィード (随時 / 地震火山) をポーリングし、
+// 📌 気象庁が公開する Atom フィード (随時 / 地震火山 / 定時 /
+// その他) をポーリングし、
 // 未読 entry の本文を取得して Phase 3 の変換器 (convert/jma-xml.ts) で
 // 共通フォーマットの下書きへ変換する。本ファイルはフィード取得と
 // 既読管理 (状態持ち部品) を担う。
@@ -19,7 +20,11 @@ import {
   extractOfficeCode,
   parseFeedEntries,
   parseFloodTelegram,
+  parseForecastTelegram,
   parseLinearRainTelegram,
+  parseMarineForecastTelegram,
+  parseMarineWarningTelegram,
+  parseOutlookTelegram,
   parseQuakeAdvisoryTelegram,
   parseWeatherInfoTelegram,
   parseRecordRainTelegram,
@@ -39,6 +44,12 @@ import type { JmaXmlDraft, SedimentDraft, WarningDraft } from "./types.js";
 export const JMA_XML_EXTRA_FEED_URL = "https://www.data.jma.go.jp/developer/xml/feed/extra.xml";
 export const JMA_XML_EQVOL_FEED_URL = "https://www.data.jma.go.jp/developer/xml/feed/eqvol.xml";
 export const JMA_XML_EXTRA_L_FEED_URL = "https://www.data.jma.go.jp/developer/xml/feed/extra_l.xml";
+// 🌐 定時フィード (天気予報・長期見通しの発表官署別電文) と
+// その他フィード (海上警報・海上予報)。v0.2.0 で追加した
+// 4種別はこの2フィードにしか現れない (2026-12-03 に4フィード
+// (随時 / 地震火山 / 定時 / その他) を実地確認)
+export const JMA_XML_REGULAR_FEED_URL = "https://www.data.jma.go.jp/developer/xml/feed/regular.xml";
+export const JMA_XML_OTHER_FEED_URL = "https://www.data.jma.go.jp/developer/xml/feed/other.xml";
 
 // ------------------------------------------
 // 📚 既読管理 (entry ID の永続化)
@@ -145,7 +156,8 @@ async function fetchTextDefault(url: string): Promise<string> {
 // 既読にせず次回ポーリングで再試行する
 export interface JmaXmlPollResult {
   // 📥 イベント型ドメインの下書き (flood / tornado / record-rain /
-  // linear-rain / volcano / quake-advisory / weather-info)
+  // linear-rain / volcano / quake-advisory / weather-info /
+  // marine-warning / marine-forecast / forecast / outlook)
   drafts: JmaXmlDraft[];
   // 🏔️ 土砂災害警戒情報の有効集合の下書き
   sedimentDrafts: SedimentDraft[];
@@ -375,6 +387,30 @@ export class JmaXmlSource {
       }
       case "quake-advisory": {
         const d = parseQuakeAdvisoryTelegram(xml, entry.code);
+        if (!d) return "failed";
+        result.drafts.push(d);
+        return "converted";
+      }
+      case "marine-warning": {
+        const d = parseMarineWarningTelegram(xml, entry.code);
+        if (!d) return "failed";
+        result.drafts.push(d);
+        return "converted";
+      }
+      case "marine-forecast": {
+        const d = parseMarineForecastTelegram(xml, entry.code);
+        if (!d) return "failed";
+        result.drafts.push(d);
+        return "converted";
+      }
+      case "forecast": {
+        const d = parseForecastTelegram(xml, entry.code);
+        if (!d) return "failed";
+        result.drafts.push(d);
+        return "converted";
+      }
+      case "outlook": {
+        const d = parseOutlookTelegram(xml, entry.code);
         if (!d) return "failed";
         result.drafts.push(d);
         return "converted";
