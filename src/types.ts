@@ -5,11 +5,19 @@
 // sediment / tornado / record-rain / linear-rain / volcano /
 // quake-advisory / weather-info の9種別に、v0.2.0 で marine-warning /
 // marine-forecast / forecast / outlook の4種別を追加) のイベント形を
-// 分離したもの。
+// 分離したもの。v0.2.3 では遠地地震に関する情報 (VXSE53) を
+// quake として追加したが、地震のイベント形は aegis-lib-foreign が
+// 正のため、本ファイルでは定義せず QuakeDraft をそのまま使う
+// (aegis-lib-dmdss と同じ作法)。
 // 封筒 (A2sEventBase) は aegis-lib-core が正。下書き (Draft) は
 // 封筒のうちストアが付けるフィールドを除いた形で、ハブ側の
 // EventDraft から本経路分だけを切り出した共用体が JmaXmlDraft
 import type { A2sEventBase } from "aegis-lib-core";
+import type { QuakeDraft } from "aegis-lib-foreign";
+
+// 🌍 地震 (遠地地震に関する情報) の下書きは aegis-lib-foreign の
+// QuakeDraft そのもの (地震の形の正は同パッケージ。SPLIT-PLAN §2)
+export type { QuakeDraft, QuakeEvent } from "aegis-lib-foreign";
 
 // ------------------------------------------
 // ⚠️ 気象警報・注意報 (気象庁防災情報XML VPWW53)
@@ -606,10 +614,23 @@ export type MarineForecastDraft = Omit<MarineForecastEvent, "id" | "source" | "s
 export type ForecastDraft = Omit<ForecastEvent, "id" | "source" | "sources" | "receivedAt" | "updatedAt">;
 export type OutlookDraft = Omit<OutlookEvent, "id" | "source" | "sources" | "receivedAt" | "updatedAt">;
 
+// ------------------------------------------
+// 🌍 遠地地震に関する情報 (気象庁防災情報XML VXSE53 のうち
+// Head/Title が「遠地地震に関する情報」のもの)
+// ------------------------------------------
+// 📌 専用コードは無く、国内の震源・震度に関する情報と VXSE53 を
+// 共用する。国内地震は P2P / DMDSS 経路が担うため、本経路では
+// 遠地電文だけを quake の下書き (aegis-lib-foreign の QuakeDraft)
+// へ変換する。同一視キーは他経路と同じ "551:<発生時刻>|@<緯度
+// 1桁>,<経度1桁>" で、気象庁発表を遠方地震の正本として他経路
+// (USGS / EMSC 等) の同一地震と統合できるようにする
+// (判断記録 3.13)
+
 // 📦 本経路がイベント型ドメインとして出す下書きの判別共用体
 // (ソースの JmaXmlPollResult.drafts の要素型)。完全集合型の
 // sediment / warning は poll 結果の別フィールドで返るため含まない
 export type JmaXmlDraft =
+  | QuakeDraft
   | FloodDraft
   | TornadoDraft
   | RecordRainDraft

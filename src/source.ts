@@ -18,6 +18,7 @@ import { parseTelegramParts } from "./telegram.js";
 import {
   classifyDataCode,
   extractOfficeCode,
+  parseDistantQuakeTelegram,
   parseFeedEntries,
   parseFloodTelegram,
   parseForecastTelegram,
@@ -157,7 +158,8 @@ async function fetchTextDefault(url: string): Promise<string> {
 export interface JmaXmlPollResult {
   // 📥 イベント型ドメインの下書き (flood / tornado / record-rain /
   // linear-rain / volcano / quake-advisory / weather-info /
-  // marine-warning / marine-forecast / forecast / outlook)
+  // marine-warning / marine-forecast / forecast / outlook /
+  // quake (遠地地震に関する情報))
   drafts: JmaXmlDraft[];
   // 🏔️ 土砂災害警戒情報の有効集合の下書き
   sedimentDrafts: SedimentDraft[];
@@ -390,6 +392,23 @@ export class JmaXmlSource {
         if (!d) return "failed";
         result.drafts.push(d);
         return "converted";
+      }
+      case "distant-quake": {
+        const d = parseDistantQuakeTelegram(xml);
+        if (d) {
+          result.drafts.push(d);
+          return "converted";
+        }
+        // 📌 VXSE53 は国内の震源・震度に関する情報と共通コード。
+        // Head 標題が遠地でない電文は意図的な対象外 (国内地震は
+        // P2P / DMDSS 経路が担う) のため既読にする。遠地電文
+        // なのに変換できない場合と、共通部すら読めない電文は
+        // 形式異常として既読にせず再試行させる (判断記録 3.13)
+        const t = parseTelegramParts(xml);
+        if (t && t.headTitle !== "遠地地震に関する情報" && telegramCommonReadable(xml)) {
+          return "ignored";
+        }
+        return "failed";
       }
       case "marine-warning": {
         const d = parseMarineWarningTelegram(xml, entry.code);

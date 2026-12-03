@@ -27,6 +27,8 @@ import {
   marineWarningCategoryOf,
   marineWarningHeadline,
   outlookCategoryOf,
+  parseDecimalCoordinate,
+  parseDistantQuakeTelegram,
   parseFeedEntries,
   parseFloodTelegram,
   parseForecastTelegram,
@@ -42,6 +44,7 @@ import {
   weatherInfoCategory,
   parseRecordRainTelegram,
   parseSedimentTelegram,
+  tsunamiKindFromComment,
   parseTornadoTelegram,
   parseVolcanoTelegram,
   parseWarningTelegram,
@@ -91,7 +94,9 @@ describe("feed parsing and classification", () => {
     assert.equal(classifyDataCode("VPWW54"), null);
     assert.equal(classifyDataCode("VPWW55"), null);
     assert.equal(classifyDataCode("VPWW61"), null);
-    assert.equal(classifyDataCode("VXSE53"), null);
+    // 🌍 VXSE53 は遠地地震に関する情報の候補として分類する
+    // (国内と共通コードのため、変換は Head 標題で遠地だけに絞る)
+    assert.equal(classifyDataCode("VXSE53"), "distant-quake");
     // 🌏 地震関連の臨時・解説情報は quake-advisory へ分類する
     assert.equal(classifyDataCode("VYSE50"), "quake-advisory");
     assert.equal(classifyDataCode("VYSE51"), "quake-advisory");
@@ -961,5 +966,87 @@ describe("key collision countermeasure (record 3.12)", () => {
     assert.equal(keySegment("速報:12時"), "速報：12時");
     assert.equal(keySegment("大雨に関する気象情報"), "大雨に関する気象情報");
     assert.equal(keyDiscriminator("", []), "");
+  });
+});
+
+// 🌍 遠地地震に関する情報 (VXSE53) のフィクスチャは 2026-11-30 の
+// アリューシャン列島 M7.5 の実電文 (初報・更新報の2件、気象庁の
+// 長期フィード eqvol_l から取得)。国内の対照フィクスチャ
+// (jma-xml-vxse53-quake.xml) は aegis-lib-dmdss の実電文
+// フィクスチャ (2026-11-19 の国内地震) の複製
+describe("distant-quake telegrams (VXSE53)", () => {
+  test("serial 1 converts to a foreign quake draft (tsunami under investigation)", () => {
+    const d = parseDistantQuakeTelegram(fixture("jma-xml-vxse53-distant-quake-1.xml"));
+    assert.ok(d);
+    assert.equal(d.kind, "quake");
+    // 📌 同一視キーは全経路共通の「発生時刻 + 座標1桁」
+    assert.equal(d.key, "551:2026/11/30 12:08:00|@51.6,177.0");
+    // 📌 telegramId は Head の EventID (発生時刻とは別の値が入る
+    // 実例: EventID は 12:14:30 で発生時刻 12:08 とずれる)
+    assert.equal(d.telegramId, "20261130121430");
+    assert.equal(d.originTime, "2026/11/30 12:08:00");
+    // 🕐 国外地震の time は発表時刻 (判断記録 25 の慣例)
+    assert.equal(d.announcedTime, "2026/11/30 12:33:00");
+    assert.equal(d.time, "2026/11/30 12:33:00");
+    // 📍 震央地名は詳細震央地名が正 (Name は「アリューシャン列島」)
+    assert.equal(d.hypocenter, "アリューシャン列島ラット諸島");
+    assert.equal(d.magnitude, 7.5);
+    // 📍 座標は10進数度。深さは値に含まれないため null
+    assert.equal(d.lat, 51.6);
+    assert.equal(d.lon, 177.0);
+    assert.equal(d.depthKm, null);
+    assert.equal(d.maxScale, -1);
+    assert.equal(d.foreign, true);
+    assert.equal(d.issueType, "Foreign");
+    assert.equal(d.issueCorrect, "発表");
+    // 🌊 初報は「日本への津波の有無については現在調査中」
+    assert.equal(d.tsunamiKind, "Checking");
+    assert.ok(d.tsunamiText?.includes("日本への津波の有無については現在調査中です。"));
+    assert.ok(d.tsunamiText?.includes("ＰＴＷＣでは３０日１２時１５分に津波情報を発表しています。"));
+    assert.deepEqual(d.points, []);
+    assert.deepEqual(d.prefScales, []);
+    assert.equal(d.topPoint, null);
+  });
+
+  test("serial 2 keeps the same key and event id, with the slight-sea-level forecast", () => {
+    const d1 = parseDistantQuakeTelegram(fixture("jma-xml-vxse53-distant-quake-1.xml"));
+    const d2 = parseDistantQuakeTelegram(fixture("jma-xml-vxse53-distant-quake-2.xml"));
+    assert.ok(d1 && d2);
+    // 📌 続報は同一イベント (キー・電文 ID が不変) として統合される
+    assert.equal(d2.key, d1.key);
+    assert.equal(d2.telegramId, d1.telegramId);
+    assert.equal(d2.originTime, d1.originTime);
+    assert.equal(d2.announcedTime, "2026/11/30 12:54:00");
+    assert.equal(d2.time, "2026/11/30 12:54:00");
+    // 🌊 更新報は「若干の海面変動・被害の心配なし」= Forecast
+    // (「心配はありません」を含むが海面変動の判定が優先する)
+    assert.equal(d2.tsunamiKind, "Forecast");
+    assert.ok(d2.tsunamiText?.includes("若干の海面変動があるかもしれませんが、被害の心配はありません。"));
+  });
+
+  test("a domestic VXSE53 telegram is not converted (Head title discriminates)", () => {
+    assert.equal(parseDistantQuakeTelegram(fixture("jma-xml-vxse53-quake.xml")), null);
+  });
+
+  test("tsunamiKindFromComment follows the fixed JMA phrasings", () => {
+    assert.equal(tsunamiKindFromComment(""), "Unknown");
+    assert.equal(
+      tsunamiKindFromComment("この地震により、日本の沿岸では若干の海面変動があるかもしれませんが、被害の心配はありません。"),
+      "Forecast",
+    );
+    assert.equal(tsunamiKindFromComment("この地震による津波の心配はありません。"), "None");
+    assert.equal(tsunamiKindFromComment("日本への津波の有無については現在調査中です。"), "Checking");
+    assert.equal(tsunamiKindFromComment("津波警報を発表しました。"), "Warning");
+    assert.equal(tsunamiKindFromComment("大津波警報を発表しました。"), "Warning");
+    assert.equal(tsunamiKindFromComment("津波注意報を発表しました。"), "Advisory");
+    assert.equal(tsunamiKindFromComment("震源の近傍で津波発生の可能性があります。"), "Unknown");
+  });
+
+  test("parseDecimalCoordinate reads decimal degrees and an optional depth", () => {
+    assert.deepEqual(parseDecimalCoordinate("+51.6+177.0/"), { lat: 51.6, lon: 177.0, depthKm: null });
+    assert.deepEqual(parseDecimalCoordinate("-33.5-70.6/"), { lat: -33.5, lon: -70.6, depthKm: null });
+    assert.deepEqual(parseDecimalCoordinate("+35.0+140.0-10000/"), { lat: 35.0, lon: 140.0, depthKm: 10 });
+    assert.equal(parseDecimalCoordinate(""), null);
+    assert.equal(parseDecimalCoordinate("+95.0+140.0/"), null); // 緯度が範囲外
   });
 });

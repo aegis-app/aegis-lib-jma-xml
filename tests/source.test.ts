@@ -326,3 +326,36 @@ test("JMA XML: その他・定時フィードの新種別が変換され、VPZU5
   assert.equal(new Set(outlookKeys).size, 2);
   assert.equal(source.seenCount, 5);
 });
+
+test("JMA XML: VXSE53 は遠地だけが quake になり、国内は対象外として既読になる", async () => {
+  const EQVOL_URL = "https://www.data.jma.go.jp/developer/xml/feed/eqvol.xml";
+  const DISTANT_URL = "https://www.data.jma.go.jp/developer/xml/data/20261130123300_0_VXSE53_010000.xml";
+  const DOMESTIC_URL = "https://www.data.jma.go.jp/developer/xml/data/20261119064400_0_VXSE53_010000.xml";
+  const bodies: Record<string, string> = {
+    [DISTANT_URL]: "jma-xml-vxse53-distant-quake-1.xml",
+    [DOMESTIC_URL]: "jma-xml-vxse53-quake.xml",
+  };
+  const source = new JmaXmlSource({
+    fetchText: async (url) => {
+      if (url === EQVOL_URL) return fixtureText("jma-xml-eqvol-feed.xml");
+      const name = bodies[url];
+      if (!name) throw new Error(`unexpected fetch: ${url}`);
+      return fixtureText(name);
+    },
+  });
+  const result = await source.pollFeed(EQVOL_URL);
+  // 📌 VXSE53 は国内・遠地とも分類の対象 (本文を取得する)
+  assert.equal(result.fetchedEntries, 2);
+  assert.equal(result.failures.length, 0);
+  // 🌍 下書きになるのは遠地の1件だけ (国内は P2P / DMDSS 経路の担当)
+  assert.equal(result.drafts.length, 1);
+  const d = result.drafts[0];
+  assert.ok(d.kind === "quake");
+  if (d.kind === "quake") {
+    assert.equal(d.key, "551:2026/11/30 12:08:00|@51.6,177.0");
+    assert.equal(d.telegramId, "20261130121430");
+    assert.equal(d.foreign, true);
+  }
+  // 📌 国内電文は「意図的な対象外」として既読になる (再取得しない)
+  assert.equal(source.seenCount, 2);
+});

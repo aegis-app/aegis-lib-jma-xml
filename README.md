@@ -5,7 +5,7 @@
 `src/convert/jma-xml.ts` / `src/convert/xml.ts` の電文共通部 /
 `src/convert/jma.ts` の警報共通表から分離した経路ライブラリ
 (SPLIT-PLAN Stage 5、最後の経路分離)。Atom フィード (随時 /
-地震火山 / 定時 / その他) をポーリングし、電文を13種別の
+地震火山 / 定時 / その他) をポーリングし、電文を14種別の
 下書きへ変換する、ファミリー最大の共有塊。
 
 担当種別と電文コード:
@@ -21,6 +21,7 @@
 | weather-info (気象情報) | 同上コード + 早期天候情報 VPZI50 / VPCI50 / VPFI50 のうち顕著な大雨以外 (定常の気象解説情報は意図的に対象外) |
 | volcano (火山系) | VFVO** (噴火速報 / 噴火警報・予報 / 降灰予報 / 解説情報 / 観測報 / 推定噴煙流向報) |
 | quake-advisory (地震関連の臨時・解説情報) | VYSE50 / VYSE51 / VYSE52 / VYSE60 |
+| quake (遠地地震に関する情報) | VXSE53 のうち Head 標題が「遠地地震に関する情報」のもの (国内の VXSE53 は対象外。DESIGN.md §3.13) |
 | marine-warning (海上警報) | VPZU54 / VPZU53 (全般) / VPCU51 (地方)。VPZU52 は対象外 (DESIGN.md §3.1) |
 | marine-forecast (海上予報) | VPCY51 |
 | forecast (天気予報) | VPFD51 (府県天気予報) / VPFG50 (天気概況) / VPFW50 (週間天気予報) |
@@ -52,9 +53,13 @@ v0.2.0 の追加種別の設計判断は `DESIGN.md` 参照。
 - 型 (`types`): 13種別の形は本パッケージが正 (封筒
   `A2sEventBase` は aegis-lib-core)。v0.2.0 の新4種別も
   core v0.2.0 で `EventKind` へ昇格済みのため、通常の
-  `A2sEventBase` 継承で定義している (v0.2.1)
+  `A2sEventBase` 継承で定義している (v0.2.1)。quake の形は
+  aegis-lib-foreign が正のため定義せず、同パッケージの
+  `QuakeDraft` をそのまま使う (v0.2.3)
 
-依存: `aegis-lib-core` (汎用 XML パーサ・User-Agent)
+依存: `aegis-lib-core` (汎用 XML パーサ・User-Agent) /
+`aegis-lib-foreign` (地震の形・津波の語彙) / `aegis-lib-wolfx`
+(P2P 時刻表記)
 
 Python 版: 兄弟リポジトリ `aegis-lib-jma-xml-py` (同じ
 フィクスチャを契約として、出力の一致を契約テストで固定して
@@ -85,5 +90,5 @@ if w is not None:
 ## テスト
 
 ```sh
-npm test   # tsc ビルド + node --test (69件、実フィクスチャ使用)
+npm test   # tsc ビルド + node --test (75件、実フィクスチャ使用)
 ```

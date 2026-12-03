@@ -10,19 +10,25 @@
 // VPFJ50 の一部) / 火山系 (VFVO**) / 気象警報・注意報 (VPWW53) /
 // 海上警報 (VPZU54・VPCU51) / 海上予報 (VPCY51) / 天気予報
 // (VPFD51・VPFG50・VPFW50) / 長期見通し (VPFD60・VPFD61・VPFW60・
-// VPAW51・VPZK50・VPCK50・VPZK70・VPCK70)。
+// VPAW51・VPZK50・VPCK50・VPZK70・VPCK70) / 遠地地震に関する情報
+// (VXSE53 のうち Head 標題で判別するもの)。
 // 取得と既読管理は source.ts の領分で、ここは純粋な変換だけを行う。
 // 📌 ハブの convert/jma-xml.ts から分離 (SPLIT-PLAN Stage 5)。
 import {
   childOf,
   childText,
   descendants,
+  depthOrNull,
   firstDescendant,
   joinTexts,
+  numOrNull,
   parseXml,
+  roundedCoordKey,
   toHalfDigits,
   type XmlNode,
 } from "aegis-lib-core";
+import { normalizeTsunamiKind, type QuakeDraft } from "aegis-lib-foreign";
+import { formatP2pTime } from "aegis-lib-wolfx";
 import { bodyTextOf, parseTelegramParts } from "./telegram.js";
 import type {
   FloodDraft,
@@ -157,6 +163,7 @@ export type JmaXmlClass =
   | "volcano"
   | "warning"
   | "quake-advisory"
+  | "distant-quake"
   | "marine-warning"
   | "marine-forecast"
   | "forecast"
@@ -190,6 +197,14 @@ export function classifyDataCode(code: string): JmaXmlClass {
   if (code === "VYSE50" || code === "VYSE51" || code === "VYSE52" || code === "VYSE60") {
     return "quake-advisory";
   }
+  // 🌍 遠地地震に関する情報 (地震火山フィード): 専用コードは無く、
+  // 国内の震源・震度に関する情報と VXSE53 を共用する (気象庁
+  // 配信資料に関する技術情報 (地震火山編) 第323号)。分類は候補
+  // として受け、変換時に Head 標題が「遠地地震に関する情報」の
+  // ものだけを quake 化する。国内の VXSE53 は P2P / DMDSS 経路が
+  // 担うため、ここで全量を変換すると二重取り込みになる
+  // (判断記録 3.13)
+  if (code === "VXSE53") return "distant-quake";
   // 🚢 海上警報 (その他フィード): 全般海上警報の正は VPZU54
   // (R08 書式)。VPZU52 は同じ内容の旧書式 (H29) 並行配信であり、
   // 海上着氷警報の項目を欠くうえ二重取り込みになるため対象外
@@ -1167,5 +1182,155 @@ export function parseOutlookTelegram(xml: string, code: string): OutlookDraft | 
     validUntil: t.validDateTime,
     headline: t.headlineText || t.headTitle,
     text: bodyTextOf(t.body),
+  };
+}
+
+// ------------------------------------------
+// 🌍 遠地地震に関する情報 (VXSE53) の変換 → quake
+// ------------------------------------------
+// 📌 判別はコードではなく Head 標題で行う: VXSE53 は国内の
+// 震源・震度に関する情報と共通コードであり、遠地電文だけが
+// Head/Title = 「遠地地震に関する情報」を持つ (技術情報
+// (地震火山編) 第323号 §2(1))。出力は地震の共通形
+// (aegis-lib-foreign の QuakeDraft) で、フィールド規則は
+// DMDSS 経路の電文変換 (aegis-lib-dmdss) にそろえる: 同一視
+// キーは "551:<発生時刻>|@<緯度1桁>,<経度1桁>"、time は国外
+// 慣例で発表時刻 (判断記録 25)、telegramId は Head の EventID。
+// 震度観測を持たないため maxScale は -1、points / prefScales
+// は空 (判断記録 3.13)
+
+// 🕐 ISO 8601 → P2P 表記 ("yyyy/MM/dd HH:mm:ss"、JST)。
+// 解釈できなければ "" (aegis-lib-dmdss の isoToP2p と同じ規則)
+function isoToP2pTime(iso: string): string {
+  if (!iso) return "";
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? "" : formatP2pTime(d);
+}
+
+// 🆔 JMA イベント ID (14桁) → P2P 表記の時刻。EventID は発生
+// 時刻そのものとは限らない (遠地電文の実例では検知側の時刻が
+// 入る) ため、OriginTime が読めない場合の予備にだけ使う
+function eventIdToP2pTime(eventId: string): string {
+  const m = /^(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})$/.exec(eventId.trim());
+  if (!m) return "";
+  return `${m[1]}/${m[2]}/${m[3]} ${m[4]}:${m[5]}:${m[6]}`;
+}
+
+// 📍 遠地電文の震央座標を読む。表記は国内電文の ISO 6709
+// (度分連結) と違い、符号つき10進数度のペア ("+51.6+177.0/")。
+// 第3要素があれば深さ (m) として km へ直す (実電文では深さは
+// 値に含まれず description の「深さ不明」等で示されるため、
+// 通常は null)。範囲外・解釈不能は null に倒す
+export function parseDecimalCoordinate(
+  text: string,
+): { lat: number; lon: number; depthKm: number | null } | null {
+  const nums = [...(text ?? "").matchAll(/([+-]\d+(?:\.\d+)?)/g)].map((m) => Number(m[1]));
+  if (nums.length < 2) return null;
+  const lat = nums[0];
+  const lon = nums[1];
+  if (!Number.isFinite(lat) || !Number.isFinite(lon)) return null;
+  if (lat < -90 || lat > 90 || lon < -180 || lon > 180) return null;
+  const depthKm = nums.length >= 3 ? depthOrNull(Math.abs(nums[2]) / 1000) : null;
+  return { lat, lon, depthKm };
+}
+
+// 💬 Comments 内のコメント文を取り出す (Text 子要素がある形と、
+// 要素自体が本文の形の両方に対応。aegis-lib-dmdss と同じ規則)
+function commentTextOf(comments: XmlNode | undefined, name: string): string {
+  if (!comments) return "";
+  const el = childOf(comments, name);
+  if (!el) return "";
+  return childText(el, "Text") || el.text.trim();
+}
+
+// 🌊 津波の有無・程度を ForecastComment の定型文から判定する。
+// 規則は aegis-lib-dmdss の tsunamiKindFromComment と一字一句
+// そろえる (同じ電文が両経路から届いたとき、津波の見通しが
+// 経路で食い違うと同一イベントの内容が分裂するため)。
+// 「若干の海面変動があるかもしれませんが、被害の心配はありま
+// せん」は気象庁の津波予報 (若干の海面変動) に当たる定型文で、
+// 津波情報の grade 語彙の NonEffective ではなく、地震の
+// tsunamiKind としては "Forecast" に写す (DMDSS の判断に一致。
+// 判断記録 3.13)
+export function tsunamiKindFromComment(text: string): string {
+  if (!text) return "Unknown";
+  // 📌 「若干の海面変動」の定型文にも「被害の心配はありません」が
+  // 含まれるため、こちらを先に判定する
+  if (text.includes("若干の海面変動")) return "Forecast";
+  if (text.includes("心配はありません")) return "None";
+  if (text.includes("調査中")) return "Checking";
+  if (text.includes("大津波警報") || text.includes("津波警報")) return "Warning";
+  if (text.includes("津波注意報")) return "Advisory";
+  return "Unknown";
+}
+
+// 🌍 遠地地震に関する情報の電文を quake の下書きへ変換する。
+// Head 標題が「遠地地震に関する情報」でない電文 (国内の
+// VXSE53) と、必須部 (発表日時・震源要素・震央地名) が読めない
+// 電文は null
+export function parseDistantQuakeTelegram(xml: string): QuakeDraft | null {
+  const t = parseTelegramParts(xml);
+  if (!t || !t.reportDateTime || !t.body) return null;
+  // 🌍 判別の正は Head 標題 (Control 標題は遠地・国内とも
+  // 「震源・震度に関する情報」で区別できない)
+  if (t.headTitle !== "遠地地震に関する情報") return null;
+  const eq = childOf(t.body, "Earthquake");
+  if (!eq) return null;
+  const hypo = childOf(eq, "Hypocenter");
+  const area = hypo ? childOf(hypo, "Area") : undefined;
+  if (!area) return null;
+  // 📍 震央地名は詳細震央地名 (DetailedName) を正とする: 気象庁の
+  // 遠地地震に関する情報の表示名は詳細側 (例「アリューシャン
+  // 列島ラット諸島」) で、震央地名 (Name) は広域の地方名になる。
+  // 無ければ Name へフォールバックする
+  const hypocenter = childText(area, "DetailedName") || childText(area, "Name");
+  if (!hypocenter) return null;
+  const coord = parseDecimalCoordinate(childText(area, "Coordinate"));
+  const lat = coord?.lat ?? null;
+  const lon = coord?.lon ?? null;
+  // 📌 負のマグニチュードは欠測として null にする (他経路と同じ)
+  const magEl = childOf(eq, "Magnitude");
+  const magRaw = magEl ? numOrNull(magEl.text.trim()) : null;
+  const magnitude = magRaw !== null && magRaw >= 0 ? magRaw : null;
+  const announcedTime = isoToP2pTime(t.reportDateTime);
+  if (!announcedTime) return null;
+  const head = childOf(t.root, "Head");
+  const eventId = head ? childText(head, "EventID") : "";
+  const originTime =
+    isoToP2pTime(childText(eq, "OriginTime")) || eventIdToP2pTime(eventId) || announcedTime;
+  // 🌊 津波の評価文は Comments (複数形) の ForecastComment が正本。
+  // 津波コメント (tsunamiText) は評価文と付加文 (FreeFormComment)
+  // をこの順に連結して原文のまま運ぶ
+  const comments = childOf(t.body, "Comments");
+  const forecastText = commentTextOf(comments, "ForecastComment");
+  const freeFormText = commentTextOf(comments, "FreeFormComment");
+  const tsunamiText = [forecastText, freeFormText].filter(Boolean).join("\n") || null;
+  const coordKey = roundedCoordKey(lat, lon);
+  return {
+    kind: "quake",
+    // 📌 同一視キーは全経路共通の規則 (座標が無い場合のみ震源名)
+    key: coordKey ? `551:${originTime}|${coordKey}` : `551:${originTime}|${hypocenter}`,
+    telegramId: eventId,
+    // 🕐 国外地震の time は発表側の時刻 (判断記録 25 の慣例)。
+    // 単電文の変換では発表時刻そのものが入る
+    time: announcedTime,
+    announcedTime,
+    originTime,
+    hypocenter,
+    magnitude,
+    depthKm: coord?.depthKm ?? null,
+    // 📳 国外地震は震度観測を持たない (電文に Intensity 要素が無い)
+    maxScale: -1,
+    tsunamiKind: normalizeTsunamiKind(tsunamiKindFromComment(forecastText)),
+    tsunamiText,
+    foreign: true,
+    issueType: "Foreign",
+    issueCorrect: t.infoType,
+    lat,
+    lon,
+    topPoint: null,
+    topPointIsArea: false,
+    prefScales: [],
+    points: [],
   };
 }

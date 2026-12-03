@@ -3,6 +3,7 @@
 // そのまま JSON 化して Python 版リポジトリへ置く
 import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import {
+  parseDistantQuakeTelegram,
   parseForecastTelegram,
   parseLinearRainTelegram,
   parseMarineForecastTelegram,
@@ -43,6 +44,9 @@ const cases = [
   ["jma-xml-vpfj50-weather-heavy-snow.xml", null, parseWeatherInfoTelegram, "weather-heavy-snow.json"],
   ["jma-xml-vpfj50-weather-typhoon.xml", null, parseWeatherInfoTelegram, "weather-typhoon.json"],
   ["jma-xml-vyse50-quake-advisory.xml", "VYSE50", parseQuakeAdvisoryTelegram, "quake-advisory.json"],
+  // 🌍 遠地地震に関する情報 (v0.2.3)。引数なし変換器のため code は null
+  ["jma-xml-vxse53-distant-quake-1.xml", null, parseDistantQuakeTelegram, "distant-quake-1.json"],
+  ["jma-xml-vxse53-distant-quake-2.xml", null, parseDistantQuakeTelegram, "distant-quake-2.json"],
 ];
 for (const [fixtureName, code, fn, outName] of cases) {
   const d = fn(fx(fixtureName), code);
