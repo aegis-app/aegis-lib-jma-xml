@@ -85,5 +85,5 @@ if w is not None:
 ## テスト
 
 ```sh
-npm test   # tsc ビルド + node --test (61件、実フィクスチャ使用)
+npm test   # tsc ビルド + node --test (69件、実フィクスチャ使用)
 ```

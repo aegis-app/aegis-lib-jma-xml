@@ -4,9 +4,14 @@
 import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import {
   parseForecastTelegram,
+  parseLinearRainTelegram,
   parseMarineForecastTelegram,
   parseMarineWarningTelegram,
   parseOutlookTelegram,
+  parseQuakeAdvisoryTelegram,
+  parseRecordRainTelegram,
+  parseTornadoTelegram,
+  parseWeatherInfoTelegram,
 } from "./dist/src/convert.js";
 
 const fx = (n) => readFileSync(new URL(`./tests/fixtures/${n}`, import.meta.url), "utf-8");
@@ -28,6 +33,16 @@ const cases = [
   ["jma-xml-vpck50-outlook-seasonal.xml", "VPCK50", parseOutlookTelegram, "outlook-seasonal-ck50.json"],
   ["jma-xml-vpzk70-outlook-2week.xml", "VPZK70", parseOutlookTelegram, "outlook-2week-zk70.json"],
   ["jma-xml-vpck70-outlook-2week.xml", "VPCK70", parseOutlookTelegram, "outlook-2week-ck70.json"],
+  // 🔑 判断記録 3.12 でキーが変わった既存種別分 (引数なし変換器は
+  // code を null にして分岐する)
+  ["jma-xml-vphw50-tornado.xml", "VPHW50", parseTornadoTelegram, "tornado-50.json"],
+  ["jma-xml-vphw51-tornado.xml", "VPHW51", parseTornadoTelegram, "tornado-51.json"],
+  ["jma-xml-vpoa50-record-rain.xml", null, parseRecordRainTelegram, "record-rain.json"],
+  ["jma-xml-vpfj50-linear-rain.xml", null, parseLinearRainTelegram, "linear-rain.json"],
+  ["jma-xml-vpfj50-weather-heavy-rain.xml", null, parseWeatherInfoTelegram, "weather-heavy-rain.json"],
+  ["jma-xml-vpfj50-weather-heavy-snow.xml", null, parseWeatherInfoTelegram, "weather-heavy-snow.json"],
+  ["jma-xml-vpfj50-weather-typhoon.xml", null, parseWeatherInfoTelegram, "weather-typhoon.json"],
+  ["jma-xml-vyse50-quake-advisory.xml", "VYSE50", parseQuakeAdvisoryTelegram, "quake-advisory.json"],
 ];
 for (const [fixtureName, code, fn, outName] of cases) {
   const d = fn(fx(fixtureName), code);

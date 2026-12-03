@@ -20,6 +20,8 @@ import { describe, test } from "node:test";
 import {
   classifyDataCode,
   extractOfficeCode,
+  keyDiscriminator,
+  keySegment,
   floodSeverity,
   forecastCategoryOf,
   marineWarningCategoryOf,
@@ -192,7 +194,10 @@ describe("tornado telegram (VPHW50 / VPHW51)", () => {
     const d50 = parseTornadoTelegram(fixture("jma-xml-vphw50-tornado.xml"), "VPHW50");
     const d51 = parseTornadoTelegram(fixture("jma-xml-vphw51-tornado.xml"), "VPHW51");
     assert.ok(d50 && d51);
-    assert.equal(d50.key, "tornado:気象庁本庁:2026-11-24T18:03:00+09:00");
+    assert.equal(
+      d50.key,
+      "tornado:気象庁本庁:2026-11-24T18:03:00+09:00:東京都気象防災速報（竜巻注意）:伊豆諸島南部",
+    );
     assert.equal(d51.key, d50.key);
     assert.equal(d50.witnessed, false);
     assert.equal(d51.witnessed, true);
@@ -206,7 +211,10 @@ describe("record-rain telegram (VPOA50)", () => {
   test("extracts station, amount and analysis type from the headline", () => {
     const d = parseRecordRainTelegram(fixture("jma-xml-vpoa50-record-rain.xml"));
     assert.ok(d);
-    assert.equal(d.key, "record-rain:金沢地方気象台:2018-10-19T10:00:00+09:00");
+    assert.equal(
+      d.key,
+      "record-rain:金沢地方気象台:2018-10-19T10:00:00+09:00:石川県記録的短時間大雨情報:能登",
+    );
     assert.deepEqual(d.areas, ["能登"]);
     assert.equal(d.station, "珠洲市付近");
     assert.equal(d.rainfallMm, 100); // 全角数字を半角化して数値にする
@@ -219,7 +227,10 @@ describe("linear-rain (significant heavy rain)", () => {
   test("only the significant-heavy-rain bulletins convert; ordinary ones do not", () => {
     const d = parseLinearRainTelegram(fixture("jma-xml-vpfj50-linear-rain.xml"));
     assert.ok(d);
-    assert.equal(d.key, "linear-rain:福岡管区気象台:2026-07-10T11:35:00+09:00");
+    assert.equal(
+      d.key,
+      "linear-rain:福岡管区気象台:2026-07-10T11:35:00+09:00:顕著な大雨に関する福岡県気象情報",
+    );
     assert.equal(d.title, "顕著な大雨に関する福岡県気象情報");
     assert.ok(d.text.includes("線状降水帯"));
     // 📌 実物の通常の府県気象情報 (顕著な大雨ではない) は null
@@ -234,7 +245,10 @@ describe("weather-info (other weather bulletins)", () => {
     const rain = parseWeatherInfoTelegram(fixture("jma-xml-vpfj50-weather-heavy-rain.xml"));
     assert.ok(rain);
     assert.equal(rain.kind, "weather-info");
-    assert.equal(rain.key, "weather-info:福岡管区気象台:2026-07-10T11:35:00+09:00");
+    assert.equal(
+      rain.key,
+      "weather-info:福岡管区気象台:2026-07-10T11:35:00+09:00:大雨に関する福岡県気象情報",
+    );
     assert.equal(rain.category, "大雨");
     assert.equal(rain.title, "大雨に関する福岡県気象情報");
     assert.ok(rain.text.includes("土砂災害"));
@@ -276,7 +290,7 @@ describe("quake-advisory telegrams (VYSE)", () => {
     const d = parseQuakeAdvisoryTelegram(fixture("jma-xml-vyse50-quake-advisory.xml"), "VYSE50");
     assert.ok(d);
     assert.equal(d.kind, "quake-advisory");
-    assert.equal(d.key, "quake-advisory:気象庁:2026-11-26T16:30:00+09:00");
+    assert.equal(d.key, "quake-advisory:気象庁:2026-11-26T16:30:00+09:00:VYSE50");
     assert.equal(d.category, "nankai-temporary");
     assert.equal(d.keyword, "巨大地震注意");
     assert.equal(d.office, "気象庁");
@@ -587,7 +601,10 @@ describe("marine warning telegram (VPZU54 / VPCU51)", () => {
     assert.equal(d.kind, "marine-warning");
     assert.equal(d.category, "general");
     // 🏢 編集官署 (気象庁本庁) がキーと office の正
-    assert.equal(d.key, "marine-warning:VPZU54:気象庁本庁:2026-12-03T05:25:00+09:00");
+    assert.equal(
+      d.key,
+      "marine-warning:VPZU54:気象庁本庁:2026-12-03T05:25:00+09:00:全般海上警報:低気圧、日本海、黄海、東シナ海、緯度経度領域、オホーツク海、カムチャツカの東",
+    );
     assert.equal(d.office, "気象庁本庁");
     assert.equal(d.title, "全般海上警報");
     assert.equal(d.warnings.length, 6);
@@ -624,7 +641,10 @@ describe("marine warning telegram (VPZU54 / VPCU51)", () => {
     // 🏢 PublishingOffice は福岡管区気象台だが、実発表官署である
     // 編集官署 (長崎地方気象台) を正とする
     assert.equal(d.office, "長崎地方気象台");
-    assert.equal(d.key, "marine-warning:VPCU51:長崎地方気象台:2026-12-03T05:35:00+09:00");
+    assert.equal(
+      d.key,
+      "marine-warning:VPCU51:長崎地方気象台:2026-12-03T05:35:00+09:00:長崎海上気象:長崎西海上、済州島西海上",
+    );
     assert.deepEqual(
       d.warnings.map((w) => [w.name, w.areas]),
       [
@@ -685,7 +705,10 @@ describe("marine forecast telegram (VPCY51)", () => {
     const d = parseMarineForecastTelegram(fixture("jma-xml-vpcy51-marine-forecast.xml"), "VPCY51");
     assert.ok(d);
     assert.equal(d.kind, "marine-forecast");
-    assert.equal(d.key, "marine-forecast:VPCY51:長崎地方気象台:2026-12-03T07:00:00+09:00");
+    assert.equal(
+      d.key,
+      "marine-forecast:VPCY51:長崎地方気象台:2026-12-03T07:00:00+09:00:長崎海上気象:済州島西海上、長崎西海上、女島南西海上、九州西方海上",
+    );
     assert.equal(d.office, "長崎地方気象台");
     assert.deepEqual(d.areas, ["済州島西海上", "長崎西海上", "女島南西海上", "九州西方海上"]);
     // ⚠️ Body/Warning の有効な警報だけが入る (「海上警報なし」の
@@ -711,7 +734,10 @@ describe("forecast telegrams (VPFD51 / VPFG50 / VPFW50)", () => {
     assert.ok(d);
     assert.equal(d.kind, "forecast");
     assert.equal(d.category, "daily");
-    assert.equal(d.key, "forecast:VPFD51:室蘭地方気象台:2026-12-03T11:00:00+09:00");
+    assert.equal(
+      d.key,
+      "forecast:VPFD51:室蘭地方気象台:2026-12-03T11:00:00+09:00:胆振・日高地方府県天気予報:胆振地方、日高地方",
+    );
     assert.deepEqual(d.areas, ["胆振地方", "日高地方"]);
     assert.equal(d.targetDateTime, "2026-12-03T11:00:00+09:00");
     assert.equal(d.headline, "胆振・日高地方府県天気予報");
@@ -730,7 +756,10 @@ describe("forecast telegrams (VPFD51 / VPFG50 / VPFW50)", () => {
     const d = parseForecastTelegram(fixture("jma-xml-vpfw50-forecast-weekly.xml"), "VPFW50");
     assert.ok(d);
     assert.equal(d.category, "weekly");
-    assert.equal(d.key, "forecast:VPFW50:名古屋地方気象台:2026-12-03T11:00:00+09:00");
+    assert.equal(
+      d.key,
+      "forecast:VPFW50:名古屋地方気象台:2026-12-03T11:00:00+09:00:愛知県府県週間天気予報:愛知県",
+    );
     assert.deepEqual(d.areas, ["愛知県"]);
     assert.equal(d.targetDateTime, "2026-12-04T00:00:00+09:00");
     assert.equal(forecastCategoryOf("VPFD51"), "daily");
@@ -757,8 +786,14 @@ describe("outlook telegrams (possibility / early-weather / seasonal / two-week)"
     // 📌 同官署・同時刻の並行発表でもキーが衝突しない (キーに
     // 電文コードを含む理由。コード無しでは両方とも
     // outlook:室蘭地方気象台:2026-12-03T11:00 になる)
-    assert.equal(d60.key, "outlook:VPFD60:室蘭地方気象台:2026-12-03T11:00:00+09:00");
-    assert.equal(d61.key, "outlook:VPFD61:室蘭地方気象台:2026-12-03T11:00:00+09:00");
+    assert.equal(
+      d60.key,
+      "outlook:VPFD60:室蘭地方気象台:2026-12-03T11:00:00+09:00:胆振・日高地方警報級の可能性（明日まで）:胆振地方、日高地方",
+    );
+    assert.equal(
+      d61.key,
+      "outlook:VPFD61:室蘭地方気象台:2026-12-03T11:00:00+09:00:胆振・日高地方早期注意情報（明後日まで）:胆振地方、日高地方",
+    );
     assert.notEqual(d60.key, d61.key);
     assert.deepEqual(d60.areas, ["胆振地方", "日高地方"]);
     assert.ok(d60.text.includes("胆振地方では、４日までの期間内に"));
@@ -779,7 +814,10 @@ describe("outlook telegrams (possibility / early-weather / seasonal / two-week)"
     const d = parseOutlookTelegram(fixture("jma-xml-vpaw51-outlook-early-weather.xml"), "VPAW51");
     assert.ok(d);
     assert.equal(d.category, "early-weather");
-    assert.equal(d.key, "outlook:VPAW51:鹿児島地方気象台:2026-11-30T14:30:00+09:00");
+    assert.equal(
+      d.key,
+      "outlook:VPAW51:鹿児島地方気象台:2026-11-30T14:30:00+09:00:高温に関する早期天候情報（九州南部・奄美地方）:九州南部・奄美地方",
+    );
     assert.deepEqual(d.areas, ["九州南部・奄美地方"]);
     assert.equal(d.validUntil, "2026-12-05T14:30:00+09:00");
     assert.ok(d.text.includes("５日平均地域気温平年差"));
@@ -828,5 +866,100 @@ describe("outlook telegrams (possibility / early-weather / seasonal / two-week)"
     assert.equal(outlookCategoryOf("VPFD51"), null);
     assert.equal(parseOutlookTelegram(fixture("jma-xml-vpzk50-outlook-seasonal.xml"), "VPFD51"), null);
     assert.equal(parseOutlookTelegram("not xml", "VPZK50"), null);
+  });
+});
+
+// ------------------------------------------
+// 🔑 キー衝突対策 (判断記録 3.12): 同官署・同時刻の別電文が
+// 同一キーにならないこと。変種フィクスチャは実フィクスチャの
+// 標題・区域だけを差し替えた複製 (書式は実物と同一)
+// ------------------------------------------
+describe("key collision countermeasure (record 3.12)", () => {
+  test("weather-info: same office and datetime, different titles get distinct keys", () => {
+    const base = fixture("jma-xml-vpfj50-weather-heavy-rain.xml");
+    const a = parseWeatherInfoTelegram(base);
+    // 📌 同じ福岡管区気象台が同時刻に佐賀県の気象情報を出す変種
+    const b = parseWeatherInfoTelegram(
+      base.replace("大雨に関する福岡県気象情報", "大雨に関する佐賀県気象情報"),
+    );
+    assert.ok(a && b);
+    assert.equal(a.office, b.office);
+    assert.equal(a.reportDatetime, b.reportDatetime);
+    assert.notEqual(a.key, b.key);
+    // 📌 同一電文の再変換では同じキー (再配信・訂正の同一視)
+    assert.equal(parseWeatherInfoTelegram(base)?.key, a.key);
+  });
+
+  test("tornado: a different Head title at the same datetime gets a distinct key", () => {
+    const base = fixture("jma-xml-vphw50-tornado.xml");
+    const a = parseTornadoTelegram(base, "VPHW50");
+    const b = parseTornadoTelegram(
+      base.replace("東京都気象防災速報（竜巻注意）", "神奈川県気象防災速報（竜巻注意）"),
+      "VPHW50",
+    );
+    assert.ok(a && b);
+    assert.equal(a.reportDatetime, b.reportDatetime);
+    assert.notEqual(a.key, b.key);
+  });
+
+  test("record-rain: a different prefecture title gets a distinct key", () => {
+    const base = fixture("jma-xml-vpoa50-record-rain.xml");
+    const a = parseRecordRainTelegram(base);
+    const b = parseRecordRainTelegram(
+      base.replace("石川県記録的短時間大雨情報", "福井県記録的短時間大雨情報"),
+    );
+    assert.ok(a && b);
+    assert.notEqual(a.key, b.key);
+  });
+
+  test("linear-rain: a different prefecture title gets a distinct key", () => {
+    const base = fixture("jma-xml-vpfj50-linear-rain.xml");
+    const a = parseLinearRainTelegram(base);
+    const b = parseLinearRainTelegram(
+      base.replace("顕著な大雨に関する福岡県気象情報", "顕著な大雨に関する佐賀県気象情報"),
+    );
+    assert.ok(a && b);
+    assert.notEqual(a.key, b.key);
+  });
+
+  test("quake-advisory: VYSE51 and VYSE52 at the same datetime get distinct keys", () => {
+    const xml = fixture("jma-xml-vyse50-quake-advisory.xml");
+    const d51 = parseQuakeAdvisoryTelegram(xml, "VYSE51");
+    const d52 = parseQuakeAdvisoryTelegram(xml, "VYSE52");
+    assert.ok(d51 && d52);
+    // 📌 category は両方とも nankai-commentary で区別できない。
+    // キーは電文コードで割る (判断記録 3.12)
+    assert.equal(d51.category, "nankai-commentary");
+    assert.equal(d52.category, "nankai-commentary");
+    assert.equal(d51.reportDatetime, d52.reportDatetime);
+    assert.notEqual(d51.key, d52.key);
+  });
+
+  test("marine-warning: a different sea area at the same datetime gets a distinct key", () => {
+    const base = fixture("jma-xml-vpcu51-marine-warning-nagasaki.xml");
+    const a = parseMarineWarningTelegram(base, "VPCU51");
+    const b = parseMarineWarningTelegram(base.replaceAll("長崎西海上", "対馬海上"), "VPCU51");
+    assert.ok(a && b);
+    assert.equal(a.office, b.office);
+    assert.equal(a.reportDatetime, b.reportDatetime);
+    assert.notEqual(a.key, b.key);
+    assert.equal(parseMarineWarningTelegram(base, "VPCU51")?.key, a.key);
+  });
+
+  test("forecast: a different region title at the same datetime gets a distinct key", () => {
+    const base = fixture("jma-xml-vpfd51-forecast.xml");
+    const a = parseForecastTelegram(base, "VPFD51");
+    const b = parseForecastTelegram(
+      base.replace("胆振・日高地方府県天気予報", "石狩・空知・後志地方府県天気予報"),
+      "VPFD51",
+    );
+    assert.ok(a && b);
+    assert.notEqual(a.key, b.key);
+  });
+
+  test("keySegment: ASCII colons in titles are folded to fullwidth", () => {
+    assert.equal(keySegment("速報:12時"), "速報：12時");
+    assert.equal(keySegment("大雨に関する気象情報"), "大雨に関する気象情報");
+    assert.equal(keyDiscriminator("", []), "");
   });
 });

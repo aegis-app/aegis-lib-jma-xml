@@ -55,6 +55,37 @@ import type {
 import { JMA_WARNING_CODES, OFFICE_PREF_NAMES, warningSeverity } from "./tables.js";
 
 // ------------------------------------------
+// 🔑 イベントキーの識別子セグメント (判断記録 3.12)
+// ------------------------------------------
+// 📌 「官署 + 発表日時」だけでは、同官署が同時刻に別内容の電文を
+// 出した場合にキーが衝突し、ハブ側で別イベントが1件へ統合されて
+// しまう。対象の変換器はキーの末尾へ、電文の内容から決定的に
+// 決まる識別子 (標題と対象区域) を追加する。再配信・訂正では
+// 同じ値になり、別電文では異なる値になることが要件。
+// 📌 整形: 標題・区域名に ASCII コロンが混ざるとセグメント境界が
+// 壊れるため全角へ寄せる (既存セグメントの官署名・河川名等は
+// 原文のままの既存作法を変えない)。区域の連結は見出し生成と
+// 同じ「、」を使う
+export function keySegment(text: string): string {
+  return text.replace(/:/g, "：");
+}
+
+// 🔑 識別子セグメント列を作る: 標題 → 区域 (文書順) の順に、
+// 空でないものだけを ":" で連結する。両方とも空なら空文字列
+export function keyDiscriminator(title: string, areas: string[]): string {
+  const parts: string[] = [];
+  if (title) parts.push(keySegment(title));
+  if (areas.length > 0) parts.push(areas.map(keySegment).join("、"));
+  return parts.join(":");
+}
+
+// 🔑 キーへ識別子を末尾追加する (識別子が空ならキーは不変)
+export function appendDiscriminator(key: string, title: string, areas: string[]): string {
+  const disc = keyDiscriminator(title, areas);
+  return disc ? `${key}:${disc}` : key;
+}
+
+// ------------------------------------------
 // 📰 Atom フィードの解析と電文の分類
 // ------------------------------------------
 // 📰 フィードの entry 1件分
@@ -434,7 +465,11 @@ export function parseTornadoTelegram(xml: string, code: string): TornadoDraft | 
     : [];
   return {
     kind: "tornado",
-    key: `tornado:${office}:${t.reportDateTime}`,
+    // 📌 識別子は Head 標題 + 対象区域 (判断記録 3.12)。Control
+    // 標題は VPHW51 で「（目撃情報付き）」が付くため使うと目撃
+    // あり/なしでキーが割れてしまうが、Head 標題は両コードで
+    // 同一のため従来どおり1件へ統合される
+    key: appendDiscriminator(`tornado:${office}:${t.reportDateTime}`, t.headTitle, areas),
     office,
     areas,
     reportDatetime: t.reportDateTime,
@@ -475,7 +510,8 @@ export function parseRecordRainTelegram(xml: string): RecordRainDraft | null {
   }
   return {
     kind: "record-rain",
-    key: `record-rain:${office}:${t.reportDateTime}`,
+    // 📌 識別子は Head 標題 + 対象区域 (判断記録 3.12)
+    key: appendDiscriminator(`record-rain:${office}:${t.reportDateTime}`, t.headTitle, areas),
     office,
     areas,
     station,
@@ -508,7 +544,8 @@ export function parseLinearRainTelegram(xml: string): LinearRainDraft | null {
     : [];
   return {
     kind: "linear-rain",
-    key: `linear-rain:${office}:${t.reportDateTime}`,
+    // 📌 識別子は Head 標題 + 対象区域 (判断記録 3.12)
+    key: appendDiscriminator(`linear-rain:${office}:${t.reportDateTime}`, t.headTitle, areas),
     office,
     title: t.headTitle,
     areas,
@@ -553,7 +590,9 @@ export function parseWeatherInfoTelegram(xml: string): WeatherInfoDraft | null {
     : [];
   return {
     kind: "weather-info",
-    key: `weather-info:${office}:${t.reportDateTime}`,
+    // 📌 識別子は Head 標題 + 対象区域 (判断記録 3.12)。同官署が
+    // 同時刻に別地方の気象情報を出す実例がある本命の対策対象
+    key: appendDiscriminator(`weather-info:${office}:${t.reportDateTime}`, t.headTitle, areas),
     office,
     title: t.headTitle,
     category: weatherInfoCategory(t.headTitle),
@@ -570,7 +609,8 @@ export function parseWeatherInfoTelegram(xml: string): WeatherInfoDraft | null {
 // ------------------------------------------
 // 📌 線状降水帯 (parseLinearRainTelegram) と同じ平文電文の作法:
 // Control / Head / Body の共通部から標題・見出し・本文を取り、
-// 同一視キーは「発表官署 + 発表日時」で作る。category はコードで
+// 同一視キーは「発表官署 + 発表日時 + 電文コード」で作る
+// (判断記録 3.12)。category はコードで
 // 決まり、keyword は VYSE50 (臨時情報) の標題に含まれる場合だけ
 // 抽出する (解説情報・後発地震注意情報には付けない)
 export function quakeAdvisoryCategoryOf(code: string): QuakeAdvisoryCategory | null {
@@ -601,7 +641,10 @@ export function parseQuakeAdvisoryTelegram(xml: string, code: string): QuakeAdvi
   }
   return {
     kind: "quake-advisory",
-    key: `quake-advisory:${office}:${t.reportDateTime}`,
+    // 📌 識別子は電文コード (判断記録 3.12)。category では
+    // VYSE51 と VYSE52 が同じ nankai-commentary になり区別
+    // できないため、category の由来であるコード自体を使う
+    key: `quake-advisory:${office}:${t.reportDateTime}:${code}`,
     category,
     keyword,
     office,
@@ -960,7 +1003,12 @@ export function parseMarineWarningTelegram(xml: string, code: string): MarineWar
   }
   return {
     kind: "marine-warning",
-    key: `marine-warning:${code}:${office}:${t.reportDateTime}`,
+    // 📌 識別子は Head 標題 + 警報対象海域 (判断記録 3.12)
+    key: appendDiscriminator(
+      `marine-warning:${code}:${office}:${t.reportDateTime}`,
+      t.headTitle,
+      areas,
+    ),
     category,
     office,
     title: t.headTitle,
@@ -1018,12 +1066,18 @@ export function parseMarineForecastTelegram(xml: string, code: string): MarineFo
       }
     }
   }
+  const areas = bodyAreaNames(t.body);
   return {
     kind: "marine-forecast",
-    key: `marine-forecast:${code}:${office}:${t.reportDateTime}`,
+    // 📌 識別子は Head 標題 + 予報海域 (判断記録 3.12)
+    key: appendDiscriminator(
+      `marine-forecast:${code}:${office}:${t.reportDateTime}`,
+      t.headTitle,
+      areas,
+    ),
     office,
     title: t.headTitle,
-    areas: bodyAreaNames(t.body),
+    areas,
     warnings,
     reportDatetime: t.reportDateTime,
     time: t.reportDateTime,
@@ -1055,13 +1109,16 @@ export function parseForecastTelegram(xml: string, code: string): ForecastDraft 
   if (!t || !t.reportDateTime) return null;
   const office = t.editorialOffice || t.publishingOffice;
   if (!office) return null;
+  const areas = bodyAreaNames(t.body);
   return {
     kind: "forecast",
-    key: `forecast:${code}:${office}:${t.reportDateTime}`,
+    // 📌 識別子は Head 標題 + 対象区域 (判断記録 3.12)。VPFG50
+    // の標題は「天気概況」と汎用名のため区域側が効く
+    key: appendDiscriminator(`forecast:${code}:${office}:${t.reportDateTime}`, t.headTitle, areas),
     category,
     office,
     title: t.headTitle,
-    areas: bodyAreaNames(t.body),
+    areas,
     reportDatetime: t.reportDateTime,
     time: t.reportDateTime,
     targetDateTime: t.targetDateTime,
@@ -1094,13 +1151,16 @@ export function parseOutlookTelegram(xml: string, code: string): OutlookDraft | 
   if (!t || !t.reportDateTime) return null;
   const office = t.editorialOffice || t.publishingOffice;
   if (!office) return null;
+  const areas = bodyAreaNames(t.body);
   return {
     kind: "outlook",
-    key: `outlook:${code}:${office}:${t.reportDateTime}`,
+    // 📌 識別子は Head 標題 + 対象区域 (判断記録 3.12)。季節予報
+    // の標題は「全般１か月予報」と汎用名のため区域側が効く
+    key: appendDiscriminator(`outlook:${code}:${office}:${t.reportDateTime}`, t.headTitle, areas),
     category,
     office,
     title: t.headTitle,
-    areas: bodyAreaNames(t.body),
+    areas,
     reportDatetime: t.reportDateTime,
     time: t.reportDateTime,
     targetDateTime: t.targetDateTime,
