@@ -327,6 +327,59 @@ test("JMA XML: その他・定時フィードの新種別が変換され、VPZU5
   assert.equal(source.seenCount, 5);
 });
 
+// ------------------------------------------
+// 🌊 潮位情報 (v0.3.0): その他フィードに VMCJ52 (平文) と
+// VMCJ55 (構造化) が同一現象・同一 EventID・同一 Serial で
+// 並行配信される。両方そろえば VMCJ55 を正として1件だけが
+// 下書きになり、VMCJ52 しか無い場合は平文版が下書きになる
+// ------------------------------------------
+test("JMA XML: 潮位情報は VMCJ52/VMCJ55 のペアで VMCJ55 が正になり、単独の VMCJ52 は残る", async () => {
+  const OTHER_URL = "https://www.data.jma.go.jp/developer/xml/feed/other.xml";
+  const PAIR52_URL = "https://www.data.jma.go.jp/developer/xml/data/20261208074510_0_VMCJ52_300000.xml";
+  const PAIR55_URL = "https://www.data.jma.go.jp/developer/xml/data/20261208074510_0_VMCJ55_300000.xml";
+  const SOLO52_URL = "https://www.data.jma.go.jp/developer/xml/data/20261206142721_0_VMCJ52_300000.xml";
+  const bodies: Record<string, string> = {
+    [PAIR52_URL]: fixtureText("jma-xml-vmcj52-tide-info-wakayama.xml"),
+    [PAIR55_URL]: fixtureText("jma-xml-vmcj55-tide-info-wakayama.xml"),
+    // 📌 Serial 1 の平文版。同じ EventID の続報だが、同じ
+    // Serial の構造化版が無いため落とされない
+    [SOLO52_URL]: fixtureText("jma-xml-vmcj52-tide-info-wakayama-serial1.xml"),
+  };
+  const feed = `<?xml version="1.0" encoding="UTF-8"?><feed xmlns="http://www.w3.org/2005/Atom">${[
+    [PAIR52_URL, "2026-12-08T07:45:10Z"],
+    [PAIR55_URL, "2026-12-08T07:45:10Z"],
+    [SOLO52_URL, "2026-12-06T14:27:21Z"],
+  ]
+    .map(
+      ([u, upd]) =>
+        `<entry><title>府県潮位情報</title><id>${u}</id><updated>${upd}</updated><link href="${u}"/></entry>`,
+    )
+    .join("")}</feed>`;
+  const source = new JmaXmlSource({
+    fetchText: async (url) => {
+      if (url === OTHER_URL) return feed;
+      const body = bodies[url];
+      if (!body) throw new Error(`unexpected fetch: ${url}`);
+      return body;
+    },
+  });
+  const result = await source.pollFeed(OTHER_URL);
+  assert.equal(result.fetchedEntries, 3);
+  assert.equal(result.failures.length, 0);
+  // 📌 ペア分は VMCJ55 の1件に畳まれ、Serial 1 の平文版は
+  // 別報として残る (どちらも同じ EventID のキー)
+  const tide = result.drafts.filter((d) => d.kind === "tide-info");
+  assert.equal(tide.length, 2);
+  assert.deepEqual(
+    tide.map((d) => (d.kind === "tide-info" ? `${d.code}:${d.serial}` : "")).sort(),
+    ["VMCJ52:1", "VMCJ55:2"],
+  );
+  assert.ok(tide.every((d) => d.key === "tide-info:JPOE260064"));
+  // 📌 落とされた VMCJ52 (Serial 2) も変換は成功しているため
+  // 既読になる (再取得しない)
+  assert.equal(source.seenCount, 3);
+});
+
 test("JMA XML: VXSE53 は遠地だけが quake になり、国内は対象外として既読になる", async () => {
   const EQVOL_URL = "https://www.data.jma.go.jp/developer/xml/feed/eqvol.xml";
   const DISTANT_URL = "https://www.data.jma.go.jp/developer/xml/data/20261130123300_0_VXSE53_010000.xml";

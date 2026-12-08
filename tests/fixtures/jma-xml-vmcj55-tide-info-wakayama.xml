@@ -1,0 +1,82 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Report xmlns="http://xml.kishou.go.jp/jmaxml1/" xmlns:jmx="http://xml.kishou.go.jp/jmaxml1/" xmlns:jmx_add="http://xml.kishou.go.jp/jmaxml1/addition1/">
+<Control>
+<Title>府県気象解説情報（潮位）</Title>
+<DateTime>2026-12-08T07:45:10Z</DateTime>
+<Status>通常</Status>
+<EditorialOffice>和歌山地方気象台</EditorialOffice>
+<PublishingOffice>和歌山地方気象台</PublishingOffice>
+</Control>
+<Head xmlns="http://xml.kishou.go.jp/jmaxml1/informationBasis1/">
+<Title>和歌山県気象解説情報（副振動）</Title>
+<ReportDateTime>2026-12-08T16:45:00+09:00</ReportDateTime>
+<TargetDateTime>2026-12-08T16:45:00+09:00</TargetDateTime>
+<EventID>JPOE260064</EventID>
+<InfoType>発表</InfoType>
+<Serial>2</Serial>
+<InfoKind>気象解説情報</InfoKind>
+<InfoKindVersion>1.5_0</InfoKindVersion>
+<Headline>
+<Text>和歌山県の沿岸で発生していた顕著な海面の昇降は、おさまってきています。</Text>
+<Information type="情報タグ">
+<Item>
+<Kind>
+<Name>情報タグ</Name>
+<Condition>副振動</Condition>
+</Kind>
+<Areas codeType="気象情報／府県予報区・細分区域等">
+<Area>
+<Name>北部</Name>
+<Code>300010</Code>
+</Area>
+<Area>
+<Name>南部</Name>
+<Code>300020</Code>
+</Area>
+</Areas>
+</Item>
+</Information>
+</Headline>
+</Head>
+<Body xmlns="http://xml.kishou.go.jp/jmaxml1/body/meteorology1/" xmlns:jmx_eb="http://xml.kishou.go.jp/jmaxml1/elementBasis1/">
+<MeteorologicalInfos type="概況">
+<MeteorologicalInfo>
+<DateTime>2026-12-08T16:45:00+09:00</DateTime>
+<Item>
+<Kind>
+<Property>
+<Type>気象概況</Type>
+<Text type="本文">　和歌山県の沿岸で発生していた顕著な海面の昇降は、おさまってきており、今後副振動による被害が生じるおそれは少ない見込みです。</Text>
+</Property>
+</Kind>
+</Item>
+</MeteorologicalInfo>
+</MeteorologicalInfos>
+<MeteorologicalInfos type="防災事項">
+<MeteorologicalInfo>
+<DateTime>2026-12-08T16:45:00+09:00</DateTime>
+<Item>
+<Kind>
+<Property>
+<Type>防災事項</Type>
+<Text type="本文">　これで気象解説情報は終了します。</Text>
+</Property>
+</Kind>
+</Item>
+</MeteorologicalInfo>
+</MeteorologicalInfos>
+<MeteorologicalInfos type="付加情報">
+<MeteorologicalInfo>
+<DateTime>2026-12-08T16:45:00+09:00</DateTime>
+<Item>
+<Kind>
+<Property>
+<Type>補足事項</Type>
+<Text type="本文">　今後、新たに副振動が発生した場合はあらためて気象解説情報を発表します。</Text>
+</Property>
+</Kind>
+</Item>
+</MeteorologicalInfo>
+</MeteorologicalInfos>
+</Body>
+</Report>

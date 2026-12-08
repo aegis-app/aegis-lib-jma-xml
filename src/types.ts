@@ -8,7 +8,9 @@
 // 分離したもの。v0.2.3 では遠地地震に関する情報 (VXSE53) を
 // quake として追加したが、地震のイベント形は aegis-lib-foreign が
 // 正のため、本ファイルでは定義せず QuakeDraft をそのまま使う
-// (aegis-lib-dmdss と同じ作法)。
+// (aegis-lib-dmdss と同じ作法)。v0.3.0 では潮位情報 (VMCJ) を
+// tide-info として追加した (本ファイルで定義する。core の
+// EventKind へ未昇格のため封筒は Omit で差し替えている)。
 // 封筒 (A2sEventBase) は aegis-lib-core が正。下書き (Draft) は
 // 封筒のうちストアが付けるフィールドを除いた形で、ハブ側の
 // EventDraft から本経路分だけを切り出した共用体が JmaXmlDraft
@@ -418,6 +420,67 @@ export interface WeatherInfoEvent extends A2sEventBase {
 
 
 // ------------------------------------------
+// 🌊 潮位情報 (気象庁防災情報XML VMCJ50 / VMCJ51 / VMCJ52 /
+// VMCJ55、その他フィード)
+
+// ------------------------------------------
+// 📌 潮位の「観測値」は aegis-lib-tide の tide 種別が担い、本種別は
+// 官署が文章で出す解説 (異常潮位・副振動・大潮など) を担う別
+// レイヤーである (quake に対する quake-advisory と同じ切り分け。
+// DESIGN.md §3.14)。電文は平文系 (VYSE と同系統) で、府県版には
+// 平文の VMCJ52 と構造化された VMCJ55 が同一現象・同一 EventID・
+// 同一 Serial で並行配信される。両方がそろった場合は構造化版の
+// VMCJ55 を正とし、VMCJ52 は落とす (変換層の
+// dedupeTideInfoDrafts が同一ポーリング内のペアを処理する)。
+// 片方しか無い場合はそれを使う
+// 📌 同一視キーは "tide-info:<EventID>"。EventID は Serial を
+// またいで同一現象を指すため、続報は自然に1件へ統合される
+// (官署+発表日時+コードの判断記録 3.12 の作法とは異なる判断。
+// 根拠は DESIGN.md §3.14)。EventID が読めない電文では
+// "tide-info:<発表官署>:<発表日時>:<電文コード>" にフォール
+// バックする
+// 📌 core の EventKind へ tide-info がまだ無いため、v0.2.0 の
+// 新種別と同じく封筒を Omit で差し替える (DESIGN.md §3.11 の
+// 作法。core へ昇格した時点で通常の A2sEventBase 継承へ解消
+// する)
+export type TideInfoScope = "general" | "regional" | "prefectural";
+
+export interface TideInfoEvent extends Omit<A2sEventBase, "kind"> {
+  kind: "tide-info";
+  // 📌 電文の範囲: VMCJ50 = "general" (全般潮位情報) /
+  // VMCJ51 = "regional" (地方潮位情報) / VMCJ52・VMCJ55 =
+  // "prefectural" (府県)
+  scope: TideInfoScope;
+  // 📌 現象名 (副振動 / 大潮 など)。VMCJ55 の Headline の
+  // 情報タグ (Kind/Condition) を正とし、無ければ Head 標題の
+  // 末尾の括弧書きから取る。どちらからも取れなければ「その他」
+  category: string;
+  // 🏷️ 元の電文コード (VMCJ50 / VMCJ51 / VMCJ52 / VMCJ55)
+  code: string;
+  // 🆔 Head の EventID (同一現象の同一視キー)。読めなければ null
+  eventId: string | null;
+  // 🔢 Head の Serial (続報の版)。読めなければ null
+  serial: number | null;
+  // 🏢 発表官署 (Control/PublishingOffice。欠落時は EditorialOffice)
+  office: string;
+  // 📢 標題 (Head/Title)
+  title: string;
+  // 📢 見出し文 (Headline/Text。空なら標題)
+  headline: string;
+  // 📝 本文。平文版は Body の Text の連結、構造化版 (VMCJ55) は
+  // セクション (Property/Type) ごとに散文と潮位表
+  // (TidalLevelPart) を再構成したもの (DESIGN.md §3.14)
+  text: string;
+  // 📍 対象区域名 (VMCJ55 の Headline の情報タグの Areas)。
+  // 平文版は区域を持たないため空配列
+  areas: string[];
+  // 🕐 発表日時 (Head/ReportDateTime の ISO 8601 原表記)
+  reportDatetime: string;
+  // 🕐 代表時刻 (= reportDatetime)
+  time: string;
+}
+
+// ------------------------------------------
 // 🚢 海上警報 (気象庁防災情報XML VPZU54 / VPZU53 / VPCU51、
 // その他フィード)
 
@@ -609,6 +672,7 @@ export type LinearRainDraft = Omit<LinearRainEvent, "id" | "source" | "sources" 
 export type VolcanoDraft = Omit<VolcanoEvent, "id" | "source" | "sources" | "receivedAt" | "updatedAt">;
 export type QuakeAdvisoryDraft = Omit<QuakeAdvisoryEvent, "id" | "source" | "sources" | "receivedAt" | "updatedAt">;
 export type WeatherInfoDraft = Omit<WeatherInfoEvent, "id" | "source" | "sources" | "receivedAt" | "updatedAt">;
+export type TideInfoDraft = Omit<TideInfoEvent, "id" | "source" | "sources" | "receivedAt" | "updatedAt">;
 export type MarineWarningDraft = Omit<MarineWarningEvent, "id" | "source" | "sources" | "receivedAt" | "updatedAt">;
 export type MarineForecastDraft = Omit<MarineForecastEvent, "id" | "source" | "sources" | "receivedAt" | "updatedAt">;
 export type ForecastDraft = Omit<ForecastEvent, "id" | "source" | "sources" | "receivedAt" | "updatedAt">;
@@ -638,6 +702,7 @@ export type JmaXmlDraft =
   | VolcanoDraft
   | QuakeAdvisoryDraft
   | WeatherInfoDraft
+  | TideInfoDraft
   | MarineWarningDraft
   | MarineForecastDraft
   | ForecastDraft

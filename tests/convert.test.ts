@@ -39,6 +39,10 @@ import {
   parseIso6709Coordinate,
   parseLinearRainTelegram,
   parseQuakeAdvisoryTelegram,
+  parseTideInfoTelegram,
+  tideInfoCategory,
+  tideInfoScopeOf,
+  dedupeTideInfoDrafts,
   parseWeatherInfoTelegram,
   quakeAdvisoryCategoryOf,
   weatherInfoCategory,
@@ -126,6 +130,12 @@ describe("feed parsing and classification", () => {
     assert.equal(classifyDataCode("VPCK50"), "outlook");
     assert.equal(classifyDataCode("VPZK70"), "outlook");
     assert.equal(classifyDataCode("VPCK70"), "outlook");
+    // 🌊 潮位情報 (v0.3.0): 全般・地方・府県の平文と、府県の
+    // 構造化された並行配信 VMCJ55 も同じ tide-info へ分類する
+    assert.equal(classifyDataCode("VMCJ50"), "tide-info");
+    assert.equal(classifyDataCode("VMCJ51"), "tide-info");
+    assert.equal(classifyDataCode("VMCJ52"), "tide-info");
+    assert.equal(classifyDataCode("VMCJ55"), "tide-info");
     assert.equal(classifyDataCode(""), null);
   });
 });
@@ -328,6 +338,153 @@ describe("quake-advisory telegrams (VYSE)", () => {
     assert.ok(investigating);
     assert.equal(investigating.keyword, "調査中");
     assert.equal(parseQuakeAdvisoryTelegram(fixture("jma-xml-vyse50-quake-advisory.xml"), "VYSE53"), null);
+  });
+
+  });
+
+// 🧪 VMCJ フィクスチャはすべて実電文: 2026-12-09 に長期フィード
+// (other_l) の保持分から取得した。対象は3現象 (和歌山の副振動は
+// Serial 1・2 の続報関係つき) で、いずれも VMCJ52 (平文) と
+// VMCJ55 (構造化) のペアが実在する
+describe("tide-info telegrams (VMCJ)", () => {
+  test("VMCJ52 (plain text) converts with an EventID key", () => {
+    const d = parseTideInfoTelegram(fixture("jma-xml-vmcj52-tide-info-wakayama.xml"), "VMCJ52");
+    assert.ok(d);
+    assert.equal(d.kind, "tide-info");
+    // 📌 同一視キーは EventID 主体 (続報は Serial をまたいで統合される)
+    assert.equal(d.key, "tide-info:JPOE260064");
+    assert.equal(d.scope, "prefectural");
+    assert.equal(d.category, "副振動");
+    assert.equal(d.code, "VMCJ52");
+    assert.equal(d.eventId, "JPOE260064");
+    assert.equal(d.serial, 2);
+    assert.equal(d.office, "和歌山地方気象台");
+    assert.equal(d.title, "和歌山県気象解説情報（副振動）");
+    assert.equal(d.headline, "和歌山県の沿岸で発生していた顕著な海面の昇降は、おさまってきています。");
+    // 📝 平文版の本文は Comment/Text の原文 (見出し区切りつき)
+    assert.ok(d.text.includes("［気象概況］"));
+    assert.ok(d.text.includes("今後副振動による被害が生じるおそれは少ない見込みです"));
+    assert.ok(d.text.includes("［防災事項］"));
+    // 📍 平文版は対象区域を持たない
+    assert.deepEqual(d.areas, []);
+    assert.equal(d.reportDatetime, "2026-12-08T16:45:00+09:00");
+    assert.equal(d.time, d.reportDatetime);
+  });
+
+  test("VMCJ55 (structured) shares the key and rebuilds the body text", () => {
+    const d = parseTideInfoTelegram(fixture("jma-xml-vmcj55-tide-info-wakayama.xml"), "VMCJ55");
+    assert.ok(d);
+    assert.equal(d.kind, "tide-info");
+    // 📌 平文版と同じ EventID・Serial・キー (並行配信の同一現象)
+    assert.equal(d.key, "tide-info:JPOE260064");
+    assert.equal(d.eventId, "JPOE260064");
+    assert.equal(d.serial, 2);
+    assert.equal(d.scope, "prefectural");
+    // 📌 現象名は情報タグ (Kind/Condition) からも同じ値になる
+    assert.equal(d.category, "副振動");
+    // 📍 構造化版だけが対象区域 (府県予報区) を持つ
+    assert.deepEqual(d.areas, ["北部", "南部"]);
+    // 📝 本文はセクション見出しつきで再構成され、平文版と同じ
+    // 散文を含む
+    assert.ok(d.text.includes("［気象概況］"));
+    assert.ok(d.text.includes("今後副振動による被害が生じるおそれは少ない見込みです"));
+    assert.ok(d.text.includes("［防災事項］"));
+    assert.ok(d.text.includes("これで気象解説情報は終了します"));
+    assert.ok(d.text.includes("［補足事項］"));
+  });
+
+  test("serial progression keeps the same key (Serial 1 and 2)", () => {
+    const first = parseTideInfoTelegram(fixture("jma-xml-vmcj52-tide-info-wakayama-serial1.xml"), "VMCJ52");
+    const second = parseTideInfoTelegram(fixture("jma-xml-vmcj52-tide-info-wakayama.xml"), "VMCJ52");
+    assert.ok(first);
+    assert.ok(second);
+    assert.equal(first.serial, 1);
+    assert.equal(second.serial, 2);
+    assert.equal(first.key, second.key);
+    assert.equal(first.reportDatetime, "2026-12-06T23:27:00+09:00");
+  });
+
+  test("the tide forecast table is rebuilt from TidalLevelPart (VMCJ55 Ishikawa)", () => {
+    const d = parseTideInfoTelegram(fixture("jma-xml-vmcj55-tide-info-ishikawa.xml"), "VMCJ55");
+    assert.ok(d);
+    assert.equal(d.category, "大潮");
+    assert.equal(d.eventId, "FJPNB260012");
+    assert.deepEqual(d.areas, ["加賀", "能登"]);
+    // 📝 潮位表は TimeDefine の日付 + Sentence の連結で、平文版
+    // (VMCJ52) の表と同じ行になる
+    assert.ok(d.text.includes("［潮位の予想］"));
+    assert.ok(d.text.includes("予想される満潮時刻"));
+    assert.ok(d.text.includes("七尾（石川県）"));
+    assert.ok(d.text.includes("１２月　６日　１４時４７分、　２３時５９分"));
+    assert.ok(d.text.includes("輪島（石川県）"));
+    assert.ok(d.text.includes("金沢（石川県）"));
+    // 📌 平文版も同じ表を原文として持つ (内容の一致の対照)
+    const plain = parseTideInfoTelegram(fixture("jma-xml-vmcj52-tide-info-ishikawa.xml"), "VMCJ52");
+    assert.ok(plain);
+    assert.equal(plain.category, "大潮");
+    assert.ok(plain.text.includes("１２月　６日　１４時４７分、　２３時５９分"));
+    assert.equal(plain.key, d.key);
+  });
+
+  test("the seiche observation row is rebuilt (VMCJ55 Fukui)", () => {
+    const d = parseTideInfoTelegram(fixture("jma-xml-vmcj55-tide-info-fukui.xml"), "VMCJ55");
+    assert.ok(d);
+    assert.equal(d.category, "副振動");
+    assert.equal(d.eventId, "JPNC260032");
+    assert.deepEqual(d.areas, ["嶺北", "嶺南"]);
+    // 📝 Sequence を持たない直接の Sentence (観測実況の1行) と、
+    // 満潮・干潮の時系列の両方が本文に残る
+    assert.ok(d.text.includes("［副振動の実況］"));
+    assert.ok(d.text.includes("敦賀（港湾局）"));
+    assert.ok(d.text.includes("６日０８時３５分ごろ　約８０センチ　約２０分"));
+    assert.ok(d.text.includes("１２月６日　満潮時刻　　６日１４時４０分、　干潮時刻　　６日１８時２３分"));
+  });
+
+  test("scope follows the code; VMCJ50/51 reuse the plain-text path", () => {
+    assert.equal(tideInfoScopeOf("VMCJ50"), "general");
+    assert.equal(tideInfoScopeOf("VMCJ51"), "regional");
+    assert.equal(tideInfoScopeOf("VMCJ52"), "prefectural");
+    assert.equal(tideInfoScopeOf("VMCJ55"), "prefectural");
+    assert.equal(tideInfoScopeOf("VMCJ99"), null);
+    assert.equal(parseTideInfoTelegram(fixture("jma-xml-vmcj52-tide-info-wakayama.xml"), "VMCJ99"), null);
+    // 📌 全般・地方は実電文が未捕捉のため、府県の平文フィクス
+    // チャをコードだけ差し替えて範囲の写像を確認する (VYSE の
+    // カテゴリ検証と同じ手法)。50/51 の形式検証は初回捕捉時の
+    // 残件 (DESIGN.md §3.14)
+    const general = parseTideInfoTelegram(fixture("jma-xml-vmcj52-tide-info-wakayama.xml"), "VMCJ50");
+    assert.ok(general);
+    assert.equal(general.scope, "general");
+    const regional = parseTideInfoTelegram(fixture("jma-xml-vmcj52-tide-info-wakayama.xml"), "VMCJ51");
+    assert.ok(regional);
+    assert.equal(regional.scope, "regional");
+  });
+
+  test("category falls back to the title suffix, then to その他", () => {
+    assert.equal(tideInfoCategory("和歌山県気象解説情報（副振動）", ""), "副振動");
+    assert.equal(tideInfoCategory("石川県気象解説情報（大潮）", ""), "大潮");
+    assert.equal(tideInfoCategory("任意の標題", "副振動"), "副振動"); // 情報タグが正
+    assert.equal(tideInfoCategory("括弧のない標題", ""), "その他");
+  });
+
+  test("dedupe keeps VMCJ55 over VMCJ52 for the same EventID and Serial", () => {
+    const plain = parseTideInfoTelegram(fixture("jma-xml-vmcj52-tide-info-wakayama.xml"), "VMCJ52");
+    const structured = parseTideInfoTelegram(fixture("jma-xml-vmcj55-tide-info-wakayama.xml"), "VMCJ55");
+    assert.ok(plain);
+    assert.ok(structured);
+    // 📌 ペアがそろえば構造化版だけが残る (順序に依存しない)
+    assert.deepEqual(dedupeTideInfoDrafts([plain, structured]), [structured]);
+    assert.deepEqual(dedupeTideInfoDrafts([structured, plain]), [structured]);
+    // 📌 片方だけなら落とさない
+    assert.deepEqual(dedupeTideInfoDrafts([plain]), [plain]);
+    assert.deepEqual(dedupeTideInfoDrafts([structured]), [structured]);
+    // 📌 Serial が違う (続報と初報) なら別報として両方残す
+    const first = parseTideInfoTelegram(fixture("jma-xml-vmcj52-tide-info-wakayama-serial1.xml"), "VMCJ52");
+    assert.ok(first);
+    assert.deepEqual(dedupeTideInfoDrafts([first, structured]), [first, structured]);
+    // 📌 別現象 (別 EventID) の平文は落とさない
+    const ishikawa = parseTideInfoTelegram(fixture("jma-xml-vmcj52-tide-info-ishikawa.xml"), "VMCJ52");
+    assert.ok(ishikawa);
+    assert.deepEqual(dedupeTideInfoDrafts([ishikawa, structured]), [ishikawa, structured]);
   });
 
   });
