@@ -11,6 +11,7 @@ import {
   parseOutlookTelegram,
   parseQuakeAdvisoryTelegram,
   parseRecordRainTelegram,
+  parseTideInfoTelegram,
   parseTornadoTelegram,
   parseWeatherInfoTelegram,
 } from "./dist/src/convert.js";
@@ -47,6 +48,11 @@ const cases = [
   // 🌍 遠地地震に関する情報 (v0.2.3)。引数なし変換器のため code は null
   ["jma-xml-vxse53-distant-quake-1.xml", null, parseDistantQuakeTelegram, "distant-quake-1.json"],
   ["jma-xml-vxse53-distant-quake-2.xml", null, parseDistantQuakeTelegram, "distant-quake-2.json"],
+  // 🌊 潮位情報 (v0.3.0)。平文版と構造化版の両形を契約にする
+  ["jma-xml-vmcj52-tide-info-wakayama.xml", "VMCJ52", parseTideInfoTelegram, "tide-info-vmcj52-wakayama.json"],
+  ["jma-xml-vmcj55-tide-info-wakayama.xml", "VMCJ55", parseTideInfoTelegram, "tide-info-vmcj55-wakayama.json"],
+  ["jma-xml-vmcj55-tide-info-ishikawa.xml", "VMCJ55", parseTideInfoTelegram, "tide-info-vmcj55-ishikawa.json"],
+  ["jma-xml-vmcj55-tide-info-fukui.xml", "VMCJ55", parseTideInfoTelegram, "tide-info-vmcj55-fukui.json"],
 ];
 for (const [fixtureName, code, fn, outName] of cases) {
   const d = fn(fx(fixtureName), code);

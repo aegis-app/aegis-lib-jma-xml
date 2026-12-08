@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Report xmlns="http://xml.kishou.go.jp/jmaxml1/" xmlns:jmx="http://xml.kishou.go.jp/jmaxml1/" xmlns:jmx_add="http://xml.kishou.go.jp/jmaxml1/addition1/">
+<Control>
+<Title>府県潮位情報</Title>
+<DateTime>2026-12-08T07:45:10Z</DateTime>
+<Status>通常</Status>
+<EditorialOffice>和歌山地方気象台</EditorialOffice>
+<PublishingOffice>和歌山地方気象台</PublishingOffice>
+</Control>
+<Head xmlns="http://xml.kishou.go.jp/jmaxml1/informationBasis1/">
+<Title>和歌山県気象解説情報（副振動）</Title>
+<ReportDateTime>2026-12-08T16:45:00+09:00</ReportDateTime>
+<TargetDateTime>2026-12-08T16:45:00+09:00</TargetDateTime>
+<EventID>JPOE260064</EventID>
+<InfoType>発表</InfoType>
+<Serial>2</Serial>
+<InfoKind>同一現象用平文情報</InfoKind>
+<InfoKindVersion>1.0_0</InfoKindVersion>
+<Headline>
+<Text>和歌山県の沿岸で発生していた顕著な海面の昇降は、おさまってきています。</Text>
+</Headline>
+</Head>
+<Body xmlns="http://xml.kishou.go.jp/jmaxml1/body/meteorology1/">
+<Notice/>
+<Comment>
+<Text type="本文">［気象概況］
+　和歌山県の沿岸で発生していた顕著な海面の昇降は、おさまってきており、今後副振動による被害が生じるおそれは少ない見込みです。
+
+［防災事項］
+　これで気象解説情報は終了します。
+
+［補足事項］
+　今後、新たに副振動が発生した場合はあらためて気象解説情報を発表します。</Text>
+</Comment>
+</Body>
+</Report>

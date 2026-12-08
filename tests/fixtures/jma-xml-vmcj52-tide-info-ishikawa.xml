@@ -1,0 +1,67 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Report xmlns="http://xml.kishou.go.jp/jmaxml1/" xmlns:jmx_add="http://xml.kishou.go.jp/jmaxml1/addition1/" xmlns:jmx="http://xml.kishou.go.jp/jmaxml1/">
+<Control>
+<Title>府県潮位情報</Title>
+<DateTime>2026-12-04T02:11:39Z</DateTime>
+<Status>通常</Status>
+<EditorialOffice>金沢地方気象台</EditorialOffice>
+<PublishingOffice>金沢地方気象台</PublishingOffice>
+</Control>
+<Head xmlns="http://xml.kishou.go.jp/jmaxml1/informationBasis1/">
+<Title>石川県気象解説情報（大潮）</Title>
+<ReportDateTime>2026-12-04T11:11:00+09:00</ReportDateTime>
+<TargetDateTime>2026-12-04T11:11:00+09:00</TargetDateTime>
+<EventID>FJPNB260012</EventID>
+<InfoType>発表</InfoType>
+<Serial>1</Serial>
+<InfoKind>同一現象用平文情報</InfoKind>
+<InfoKindVersion>1.0_0</InfoKindVersion>
+<Headline>
+<Text>石川県の沿岸では、１２月６日から１２月１３日にかけて満潮の時間帯を中心に潮位が高くなるため、海岸や河口付近の低い土地では浸水や冠水のおそれがあります。</Text>
+</Headline>
+</Head>
+<Body xmlns="http://xml.kishou.go.jp/jmaxml1/body/meteorology1/">
+<Notice/>
+<Comment>
+<Text type="本文">［気象概況］
+　１２月９日の新月の前後は大潮の時期にあたるため、満潮の時間帯を中心に潮位が高くなる所があります。
+
+［潮位の予想］
+予想される満潮時刻
+七尾（石川県）
+１２月　６日　１４時４７分、　２３時５９分
+１２月　７日　１５時３８分
+１２月　８日　００時２９分、　１６時１４分
+１２月　９日　０１時０２分、　１６時４４分
+１２月１０日　０１時３９分、　１７時１４分
+１２月１１日　０２時１７分、　１７時４９分
+１２月１２日　０２時５６分、　１８時２７分
+１２月１３日　０３時３４分、　１９時０９分
+
+輪島（石川県）
+１２月　６日　２３時４６分
+１２月　８日　００時１５分
+１２月　９日　００時４７分
+１２月１０日　０１時２２分
+１２月１１日　０１時５９分
+１２月１２日　０２時３７分
+１２月１３日　０３時１５分
+
+金沢（石川県）
+１２月　６日　２３時４３分
+１２月　８日　００時１３分
+１２月　９日　００時４５分
+１２月１０日　０１時２１分
+１２月１１日　０１時５８分
+１２月１２日　０２時３６分
+１２月１３日　０３時１４分
+
+［防災事項］
+　石川県の沿岸では、１２月６日から１２月１３日にかけて、満潮の時間帯を中心に海岸や河口付近の低い土地で浸水や冠水のおそれがありますので注意してください。
+　なお、この期間中に低気圧が接近・通過した場合や、海面が短時間に昇降を繰り返す副振動の発生等があった場合には、さらに潮位が上昇する可能性があります。
+
+［補足事項］
+　今後の高潮に関する情報に十分留意してください。</Text>
+</Comment>
+</Body>
+</Report>

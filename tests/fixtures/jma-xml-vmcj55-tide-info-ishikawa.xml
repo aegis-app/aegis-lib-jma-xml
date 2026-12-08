@@ -1,0 +1,355 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Report xmlns="http://xml.kishou.go.jp/jmaxml1/" xmlns:jmx_add="http://xml.kishou.go.jp/jmaxml1/addition1/" xmlns:jmx="http://xml.kishou.go.jp/jmaxml1/">
+<Control>
+<Title>府県気象解説情報（潮位）</Title>
+<DateTime>2026-12-04T02:11:39Z</DateTime>
+<Status>通常</Status>
+<EditorialOffice>金沢地方気象台</EditorialOffice>
+<PublishingOffice>金沢地方気象台</PublishingOffice>
+</Control>
+<Head xmlns="http://xml.kishou.go.jp/jmaxml1/informationBasis1/">
+<Title>石川県気象解説情報（大潮）</Title>
+<ReportDateTime>2026-12-04T11:11:00+09:00</ReportDateTime>
+<TargetDateTime>2026-12-04T11:11:00+09:00</TargetDateTime>
+<EventID>FJPNB260012</EventID>
+<InfoType>発表</InfoType>
+<Serial>1</Serial>
+<InfoKind>気象解説情報</InfoKind>
+<InfoKindVersion>1.5_0</InfoKindVersion>
+<Headline>
+<Text>石川県の沿岸では、１２月６日から１２月１３日にかけて満潮の時間帯を中心に潮位が高くなるため、海岸や河口付近の低い土地では浸水や冠水のおそれがあります。</Text>
+<Information type="情報タグ">
+<Item>
+<Kind>
+<Name>情報タグ</Name>
+<Condition>大潮</Condition>
+</Kind>
+<Areas codeType="気象情報／府県予報区・細分区域等">
+<Area>
+<Name>加賀</Name>
+<Code>170010</Code>
+</Area>
+<Area>
+<Name>能登</Name>
+<Code>170020</Code>
+</Area>
+</Areas>
+</Item>
+</Information>
+</Headline>
+</Head>
+<Body xmlns="http://xml.kishou.go.jp/jmaxml1/body/meteorology1/" xmlns:jmx_eb="http://xml.kishou.go.jp/jmaxml1/elementBasis1/">
+<MeteorologicalInfos type="概況">
+<MeteorologicalInfo>
+<DateTime>2026-12-04T11:11:00+09:00</DateTime>
+<Item>
+<Kind>
+<Property>
+<Type>気象概況</Type>
+<Text type="本文">　１２月９日の新月の前後は大潮の時期にあたるため、満潮の時間帯を中心に潮位が高くなる所があります。</Text>
+</Property>
+</Kind>
+</Item>
+</MeteorologicalInfo>
+</MeteorologicalInfos>
+<MeteorologicalInfos type="予想">
+<TimeSeriesInfo>
+<TimeDefines>
+<TimeDefine timeId="1">
+<DateTime>2026-12-06T00:00:00+09:00</DateTime>
+<Duration>P1D</Duration>
+<Name>１２月　６日</Name>
+</TimeDefine>
+<TimeDefine timeId="2">
+<DateTime>2026-12-07T00:00:00+09:00</DateTime>
+<Duration>P1D</Duration>
+<Name>１２月　７日</Name>
+</TimeDefine>
+<TimeDefine timeId="3">
+<DateTime>2026-12-08T00:00:00+09:00</DateTime>
+<Duration>P1D</Duration>
+<Name>１２月　８日</Name>
+</TimeDefine>
+<TimeDefine timeId="4">
+<DateTime>2026-12-09T00:00:00+09:00</DateTime>
+<Duration>P1D</Duration>
+<Name>１２月　９日</Name>
+</TimeDefine>
+<TimeDefine timeId="5">
+<DateTime>2026-12-10T00:00:00+09:00</DateTime>
+<Duration>P1D</Duration>
+<Name>１２月１０日</Name>
+</TimeDefine>
+<TimeDefine timeId="6">
+<DateTime>2026-12-11T00:00:00+09:00</DateTime>
+<Duration>P1D</Duration>
+<Name>１２月１１日</Name>
+</TimeDefine>
+<TimeDefine timeId="7">
+<DateTime>2026-12-12T00:00:00+09:00</DateTime>
+<Duration>P1D</Duration>
+<Name>１２月１２日</Name>
+</TimeDefine>
+<TimeDefine timeId="8">
+<DateTime>2026-12-13T00:00:00+09:00</DateTime>
+<Duration>P1D</Duration>
+<Name>１２月１３日</Name>
+</TimeDefine>
+</TimeDefines>
+<Item>
+<Kind>
+<Property>
+<Type>潮位の予想</Type>
+<Text type="解説"/>
+<Text refID="1" type="時系列解説">６日に予想される満潮時刻</Text>
+<Text refID="2" type="時系列解説">７日に予想される満潮時刻</Text>
+<Text refID="3" type="時系列解説">８日に予想される満潮時刻</Text>
+<Text refID="4" type="時系列解説">９日に予想される満潮時刻</Text>
+<Text refID="5" type="時系列解説">１０日に予想される満潮時刻</Text>
+<Text refID="6" type="時系列解説">１１日に予想される満潮時刻</Text>
+<Text refID="7" type="時系列解説">１２日に予想される満潮時刻</Text>
+<Text refID="8" type="時系列解説">１３日に予想される満潮時刻</Text>
+<Text type="気象要素">予想される満潮時刻</Text>
+</Property>
+</Kind>
+</Item>
+<Item>
+<Kind>
+<Property>
+<Type>潮位の予想</Type>
+<TidalLevelPart>
+<Base>
+<Sequence refID="1">
+<Sentence>１４時４７分</Sentence>
+<jmx_eb:TidalLevel condition="値なし" type="満潮潮位" unit="cm"/>
+<Time>2026-12-06T14:47:00+09:00</Time>
+</Sequence>
+<Sequence refID="1">
+<Sentence>２３時５９分</Sentence>
+<jmx_eb:TidalLevel condition="値なし" type="満潮潮位" unit="cm"/>
+<Time>2026-12-06T23:59:00+09:00</Time>
+</Sequence>
+<Sequence refID="2">
+<Sentence>１５時３８分</Sentence>
+<jmx_eb:TidalLevel condition="値なし" type="満潮潮位" unit="cm"/>
+<Time>2026-12-07T15:38:00+09:00</Time>
+</Sequence>
+<Sequence refID="3">
+<Sentence>００時２９分</Sentence>
+<jmx_eb:TidalLevel condition="値なし" type="満潮潮位" unit="cm"/>
+<Time>2026-12-08T00:29:00+09:00</Time>
+</Sequence>
+<Sequence refID="3">
+<Sentence>１６時１４分</Sentence>
+<jmx_eb:TidalLevel condition="値なし" type="満潮潮位" unit="cm"/>
+<Time>2026-12-08T16:14:00+09:00</Time>
+</Sequence>
+<Sequence refID="4">
+<Sentence>０１時０２分</Sentence>
+<jmx_eb:TidalLevel condition="値なし" type="満潮潮位" unit="cm"/>
+<Time>2026-12-09T01:02:00+09:00</Time>
+</Sequence>
+<Sequence refID="4">
+<Sentence>１６時４４分</Sentence>
+<jmx_eb:TidalLevel condition="値なし" type="満潮潮位" unit="cm"/>
+<Time>2026-12-09T16:44:00+09:00</Time>
+</Sequence>
+<Sequence refID="5">
+<Sentence>０１時３９分</Sentence>
+<jmx_eb:TidalLevel condition="値なし" type="満潮潮位" unit="cm"/>
+<Time>2026-12-10T01:39:00+09:00</Time>
+</Sequence>
+<Sequence refID="5">
+<Sentence>１７時１４分</Sentence>
+<jmx_eb:TidalLevel condition="値なし" type="満潮潮位" unit="cm"/>
+<Time>2026-12-10T17:14:00+09:00</Time>
+</Sequence>
+<Sequence refID="6">
+<Sentence>０２時１７分</Sentence>
+<jmx_eb:TidalLevel condition="値なし" type="満潮潮位" unit="cm"/>
+<Time>2026-12-11T02:17:00+09:00</Time>
+</Sequence>
+<Sequence refID="6">
+<Sentence>１７時４９分</Sentence>
+<jmx_eb:TidalLevel condition="値なし" type="満潮潮位" unit="cm"/>
+<Time>2026-12-11T17:49:00+09:00</Time>
+</Sequence>
+<Sequence refID="7">
+<Sentence>０２時５６分</Sentence>
+<jmx_eb:TidalLevel condition="値なし" type="満潮潮位" unit="cm"/>
+<Time>2026-12-12T02:56:00+09:00</Time>
+</Sequence>
+<Sequence refID="7">
+<Sentence>１８時２７分</Sentence>
+<jmx_eb:TidalLevel condition="値なし" type="満潮潮位" unit="cm"/>
+<Time>2026-12-12T18:27:00+09:00</Time>
+</Sequence>
+<Sequence refID="8">
+<Sentence>０３時３４分</Sentence>
+<jmx_eb:TidalLevel condition="値なし" type="満潮潮位" unit="cm"/>
+<Time>2026-12-13T03:34:00+09:00</Time>
+</Sequence>
+<Sequence refID="8">
+<Sentence>１９時０９分</Sentence>
+<jmx_eb:TidalLevel condition="値なし" type="満潮潮位" unit="cm"/>
+<Time>2026-12-13T19:09:00+09:00</Time>
+</Sequence>
+</Base>
+</TidalLevelPart>
+</Property>
+</Kind>
+<Station>
+<Name>七尾</Name>
+<Code type="潮位観測地点番号">145651</Code>
+<Location>石川県</Location>
+</Station>
+</Item>
+<Item>
+<Kind>
+<Property>
+<Type>潮位の予想</Type>
+<TidalLevelPart>
+<Base>
+<Sequence refID="1">
+<Sentence>２３時４６分</Sentence>
+<jmx_eb:TidalLevel condition="値なし" type="満潮潮位" unit="cm"/>
+<Time>2026-12-06T23:46:00+09:00</Time>
+</Sequence>
+<Sequence refID="3">
+<Sentence>００時１５分</Sentence>
+<jmx_eb:TidalLevel condition="値なし" type="満潮潮位" unit="cm"/>
+<Time>2026-12-08T00:15:00+09:00</Time>
+</Sequence>
+<Sequence refID="4">
+<Sentence>００時４７分</Sentence>
+<jmx_eb:TidalLevel condition="値なし" type="満潮潮位" unit="cm"/>
+<Time>2026-12-09T00:47:00+09:00</Time>
+</Sequence>
+<Sequence refID="5">
+<Sentence>０１時２２分</Sentence>
+<jmx_eb:TidalLevel condition="値なし" type="満潮潮位" unit="cm"/>
+<Time>2026-12-10T01:22:00+09:00</Time>
+</Sequence>
+<Sequence refID="6">
+<Sentence>０１時５９分</Sentence>
+<jmx_eb:TidalLevel condition="値なし" type="満潮潮位" unit="cm"/>
+<Time>2026-12-11T01:59:00+09:00</Time>
+</Sequence>
+<Sequence refID="7">
+<Sentence>０２時３７分</Sentence>
+<jmx_eb:TidalLevel condition="値なし" type="満潮潮位" unit="cm"/>
+<Time>2026-12-12T02:37:00+09:00</Time>
+</Sequence>
+<Sequence refID="8">
+<Sentence>０３時１５分</Sentence>
+<jmx_eb:TidalLevel condition="値なし" type="満潮潮位" unit="cm"/>
+<Time>2026-12-13T03:15:00+09:00</Time>
+</Sequence>
+</Base>
+</TidalLevelPart>
+</Property>
+</Kind>
+<Station>
+<Name>輪島</Name>
+<Code type="潮位観測地点番号">211000</Code>
+<Location>石川県</Location>
+</Station>
+</Item>
+<Item>
+<Kind>
+<Property>
+<Type>潮位の予想</Type>
+<TidalLevelPart>
+<Base>
+<Sequence refID="1">
+<Sentence>２３時４３分</Sentence>
+<jmx_eb:TidalLevel condition="値なし" type="満潮潮位" unit="cm"/>
+<Time>2026-12-06T23:43:00+09:00</Time>
+</Sequence>
+<Sequence refID="3">
+<Sentence>００時１３分</Sentence>
+<jmx_eb:TidalLevel condition="値なし" type="満潮潮位" unit="cm"/>
+<Time>2026-12-08T00:13:00+09:00</Time>
+</Sequence>
+<Sequence refID="4">
+<Sentence>００時４５分</Sentence>
+<jmx_eb:TidalLevel condition="値なし" type="満潮潮位" unit="cm"/>
+<Time>2026-12-09T00:45:00+09:00</Time>
+</Sequence>
+<Sequence refID="5">
+<Sentence>０１時２１分</Sentence>
+<jmx_eb:TidalLevel condition="値なし" type="満潮潮位" unit="cm"/>
+<Time>2026-12-10T01:21:00+09:00</Time>
+</Sequence>
+<Sequence refID="6">
+<Sentence>０１時５８分</Sentence>
+<jmx_eb:TidalLevel condition="値なし" type="満潮潮位" unit="cm"/>
+<Time>2026-12-11T01:58:00+09:00</Time>
+</Sequence>
+<Sequence refID="7">
+<Sentence>０２時３６分</Sentence>
+<jmx_eb:TidalLevel condition="値なし" type="満潮潮位" unit="cm"/>
+<Time>2026-12-12T02:36:00+09:00</Time>
+</Sequence>
+<Sequence refID="8">
+<Sentence>０３時１４分</Sentence>
+<jmx_eb:TidalLevel condition="値なし" type="満潮潮位" unit="cm"/>
+<Time>2026-12-13T03:14:00+09:00</Time>
+</Sequence>
+</Base>
+</TidalLevelPart>
+</Property>
+</Kind>
+<Station>
+<Name>金沢</Name>
+<Code type="潮位観測地点番号">145681</Code>
+<Location>石川県</Location>
+</Station>
+</Item>
+<Item>
+<Kind>
+<Property>
+<Type>潮位の予想</Type>
+<Text refID="1" type="時系列補足"/>
+<Text refID="2" type="時系列補足"/>
+<Text refID="3" type="時系列補足"/>
+<Text refID="4" type="時系列補足"/>
+<Text refID="5" type="時系列補足"/>
+<Text refID="6" type="時系列補足"/>
+<Text refID="7" type="時系列補足"/>
+<Text refID="8" type="時系列補足"/>
+<Text type="補足"/>
+</Property>
+</Kind>
+</Item>
+</TimeSeriesInfo>
+</MeteorologicalInfos>
+<MeteorologicalInfos type="防災事項">
+<MeteorologicalInfo>
+<DateTime>2026-12-04T11:11:00+09:00</DateTime>
+<Item>
+<Kind>
+<Property>
+<Type>防災事項</Type>
+<Text type="本文">　石川県の沿岸では、１２月６日から１２月１３日にかけて、満潮の時間帯を中心に海岸や河口付近の低い土地で浸水や冠水のおそれがありますので注意してください。
+　なお、この期間中に低気圧が接近・通過した場合や、海面が短時間に昇降を繰り返す副振動の発生等があった場合には、さらに潮位が上昇する可能性があります。</Text>
+</Property>
+</Kind>
+</Item>
+</MeteorologicalInfo>
+</MeteorologicalInfos>
+<MeteorologicalInfos type="付加情報">
+<MeteorologicalInfo>
+<DateTime>2026-12-04T11:11:00+09:00</DateTime>
+<Item>
+<Kind>
+<Property>
+<Type>補足事項</Type>
+<Text type="本文">　今後の高潮に関する情報に十分留意してください。</Text>
+</Property>
+</Kind>
+</Item>
+</MeteorologicalInfo>
+</MeteorologicalInfos>
+</Body>
+</Report>

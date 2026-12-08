@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Report xmlns="http://xml.kishou.go.jp/jmaxml1/" xmlns:jmx="http://xml.kishou.go.jp/jmaxml1/" xmlns:jmx_add="http://xml.kishou.go.jp/jmaxml1/addition1/">
+<Control>
+<Title>府県潮位情報</Title>
+<DateTime>2026-12-06T00:24:36Z</DateTime>
+<Status>通常</Status>
+<EditorialOffice>福井地方気象台</EditorialOffice>
+<PublishingOffice>福井地方気象台</PublishingOffice>
+</Control>
+<Head xmlns="http://xml.kishou.go.jp/jmaxml1/informationBasis1/">
+<Title>福井県気象解説情報（副振動）</Title>
+<ReportDateTime>2026-12-06T09:24:00+09:00</ReportDateTime>
+<TargetDateTime>2026-12-06T09:24:00+09:00</TargetDateTime>
+<EventID>JPNC260032</EventID>
+<InfoType>発表</InfoType>
+<Serial>1</Serial>
+<InfoKind>同一現象用平文情報</InfoKind>
+<InfoKindVersion>1.0_0</InfoKindVersion>
+<Headline>
+<Text>福井県の沿岸では、最大で約８０センチの顕著な海面昇降が発生しています。海面の昇降やこれに伴って生じる強い流れにより、船舶や海上係留物への被害が生じるおそれがあります。</Text>
+</Headline>
+</Head>
+<Body xmlns="http://xml.kishou.go.jp/jmaxml1/body/meteorology1/">
+<Notice/>
+<Comment>
+<Text type="本文">［気象概況］
+　福井県の沿岸では、１２月６日朝から顕著な海面昇降が発生しています。
+
+［副振動の実況］
+　６日０９時２０分までに観測された海面昇降の山から谷の高さの最大値の発生時刻と高さ及び周期は以下のとおりです。（速報値）
+　観測地点名　　　　発生日時　　　　　　　山から谷の高さ　周期
+敦賀（港湾局）　　６日０８時３５分ごろ　約８０センチ　約２０分
+
+［潮位の予想］
+次の満潮・干潮時刻
+　地点名　　　　　満潮時刻　　　　　　　干潮時刻
+敦賀
+１２月６日　満潮時刻　　６日１４時４０分　干潮時刻　　６日１８時２３分
+
+［防災事項］
+　この海面昇降は副振動と呼ばれ、湾内や海峡などで時々発生します。高潮や津波とは原因が異なり、海面上の気圧の微小な振動によって引き起こされたものと考えられます。
+　今後も大きい海面の昇降や強い流れが繰り返し発生する可能性がありますので、船舶や海上係留物への被害に注意してください。
+
+［補足事項］
+　今後発表される高潮警報・注意報や潮位の気象解説情報に十分留意してください。</Text>
+</Comment>
+</Body>
+</Report>

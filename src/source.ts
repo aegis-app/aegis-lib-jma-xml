@@ -17,6 +17,7 @@ import { USER_AGENT } from "aegis-lib-core";
 import { parseTelegramParts } from "./telegram.js";
 import {
   classifyDataCode,
+  dedupeTideInfoDrafts,
   extractOfficeCode,
   parseDistantQuakeTelegram,
   parseFeedEntries,
@@ -27,6 +28,7 @@ import {
   parseMarineWarningTelegram,
   parseOutlookTelegram,
   parseQuakeAdvisoryTelegram,
+  parseTideInfoTelegram,
   parseWeatherInfoTelegram,
   parseRecordRainTelegram,
   parseSedimentTelegram,
@@ -158,8 +160,8 @@ async function fetchTextDefault(url: string): Promise<string> {
 export interface JmaXmlPollResult {
   // 📥 イベント型ドメインの下書き (flood / tornado / record-rain /
   // linear-rain / volcano / quake-advisory / weather-info /
-  // marine-warning / marine-forecast / forecast / outlook /
-  // quake (遠地地震に関する情報))
+  // tide-info / marine-warning / marine-forecast / forecast /
+  // outlook / quake (遠地地震に関する情報))
   drafts: JmaXmlDraft[];
   // 🏔️ 土砂災害警戒情報の有効集合の下書き
   sedimentDrafts: SedimentDraft[];
@@ -293,6 +295,11 @@ export class JmaXmlSource {
       this.seen.markSeen(entry.id);
       seenChanged = true;
     }
+    // 🌊 潮位情報の並行配信 (VMCJ52 平文 / VMCJ55 構造化) が
+    // 両方そろった場合は VMCJ55 を正として VMCJ52 を落とす
+    // (DESIGN.md §3.14)。落とした VMCJ52 も変換自体は成功して
+    // いるため、上の既読化はそのまま (再取得はしない)
+    result.drafts = dedupeTideInfoDrafts(result.drafts);
     if (seenChanged) this.seen.save();
     return result;
   }
@@ -389,6 +396,12 @@ export class JmaXmlSource {
       }
       case "quake-advisory": {
         const d = parseQuakeAdvisoryTelegram(xml, entry.code);
+        if (!d) return "failed";
+        result.drafts.push(d);
+        return "converted";
+      }
+      case "tide-info": {
+        const d = parseTideInfoTelegram(xml, entry.code);
         if (!d) return "failed";
         result.drafts.push(d);
         return "converted";

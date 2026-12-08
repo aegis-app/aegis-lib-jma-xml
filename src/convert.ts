@@ -11,7 +11,8 @@
 // 海上警報 (VPZU54・VPCU51) / 海上予報 (VPCY51) / 天気予報
 // (VPFD51・VPFG50・VPFW50) / 長期見通し (VPFD60・VPFD61・VPFW60・
 // VPAW51・VPZK50・VPCK50・VPZK70・VPCK70) / 遠地地震に関する情報
-// (VXSE53 のうち Head 標題で判別するもの)。
+// (VXSE53 のうち Head 標題で判別するもの) / 潮位情報
+// (VMCJ50・VMCJ51・VMCJ52・VMCJ55)。
 // 取得と既読管理は source.ts の領分で、ここは純粋な変換だけを行う。
 // 📌 ハブの convert/jma-xml.ts から分離 (SPLIT-PLAN Stage 5)。
 import {
@@ -45,6 +46,8 @@ import type {
   QuakeAdvisoryCategory,
   QuakeAdvisoryDraft,
   RecordRainDraft,
+  TideInfoDraft,
+  TideInfoScope,
   WeatherInfoCategory,
   WeatherInfoDraft,
   SedimentDraft,
@@ -163,6 +166,7 @@ export type JmaXmlClass =
   | "volcano"
   | "warning"
   | "quake-advisory"
+  | "tide-info"
   | "distant-quake"
   | "marine-warning"
   | "marine-forecast"
@@ -214,6 +218,14 @@ export function classifyDataCode(code: string): JmaXmlClass {
   if (code === "VPZU54" || code === "VPZU53" || code === "VPCU51") return "marine-warning";
   // 🚢 海上予報 (その他フィード)
   if (code === "VPCY51") return "marine-forecast";
+  // 🌊 潮位情報 (その他フィード): 全般 (VMCJ50) / 地方
+  // (VMCJ51) / 府県 (VMCJ52)。VMCJ55 は VMCJ52 と同一現象・
+  // 同一 EventID の構造化された並行配信であり、分類としては
+  // 同じ tide-info へ入れ、どちらを正とするかは変換層の
+  // dedupeTideInfoDrafts が決める (DESIGN.md §3.14)
+  if (code === "VMCJ50" || code === "VMCJ51" || code === "VMCJ52" || code === "VMCJ55") {
+    return "tide-info";
+  }
   // 🌤️ 天気予報 (定時フィード): 府県天気予報 / 府県天気概況 /
   // 府県週間天気予報
   if (code === "VPFD51" || code === "VPFG50" || code === "VPFW50") return "forecast";
@@ -669,6 +681,236 @@ export function parseQuakeAdvisoryTelegram(xml: string, code: string): QuakeAdvi
     reportDatetime: t.reportDateTime,
     time: t.reportDateTime,
   };
+}
+
+// ------------------------------------------
+// 🌊 潮位情報 (VMCJ50 / VMCJ51 / VMCJ52 / VMCJ55) の変換
+// ------------------------------------------
+// 📌 地震関連の臨時・解説情報 (parseQuakeAdvisoryTelegram) と同じ
+// 平文電文の作法で組む。府県版は平文 (VMCJ52) と構造化版
+// (VMCJ55) が同一現象・同一 EventID・同一 Serial で並行配信
+// されるため、同一視キーは EventID 主体にする (続報が Serial を
+// またいで1件へ統合される。判断記録 3.12 の「官署+発表日時+
+// コード」とは異なる判断で、根拠は DESIGN.md §3.14)
+// 📌 全般 (VMCJ50)・地方 (VMCJ51) は実電文が未捕捉のため、
+// 府県版と同系統の平文という前提で同じ変換に乗せる。未知の
+// 構造に対しては必須部が読めない時点で null を返し、ソース側で
+// 既読にせず再試行させる (判断記録 37 の作法)
+export function tideInfoScopeOf(code: string): TideInfoScope | null {
+  switch (code) {
+    case "VMCJ50": return "general";
+    case "VMCJ51": return "regional";
+    case "VMCJ52": case "VMCJ55": return "prefectural";
+    default: return null;
+  }
+}
+
+// 📌 現象名の導出: VMCJ55 の Headline の情報タグ
+// (Kind/Condition。例「副振動」「大潮」) を正とし、無ければ
+// Head 標題の末尾の括弧書き (例「和歌山県気象解説情報
+// （副振動）」) から取る。どちらも無ければ「その他」
+export function tideInfoCategory(title: string, tagCondition: string): string {
+  if (tagCondition) return tagCondition;
+  const m = /（([^（）]+)）\s*$/.exec(title.trim());
+  return m ? m[1] : "その他";
+}
+
+// 🌊 潮位表・観測表 (TidalLevelPart) を行へ再構成する。
+// 形は2通り: Sequence を持たない直接の Sentence (観測実況の
+// 1行分) と、Base/Sequence の時系列 (予報の満潮・干潮時刻)。
+// 時系列は TimeDefine の Name (日付) を先頭に、同じ refID の
+// Sentence を「、　」で連結し、平文版の表の並びに寄せる
+function tidalLevelPartLines(
+  part: XmlNode,
+  timeDefineNames: Map<string, string>,
+): string[] {
+  const lines: string[] = [];
+  for (const s of part.children.filter((c) => c.name === "Sentence")) {
+    const text = s.text.trim();
+    if (text) lines.push(text);
+  }
+  const base = childOf(part, "Base");
+  if (base) {
+    const byRef = new Map<string, string[]>();
+    const noRef: string[] = [];
+    for (const seq of base.children.filter((c) => c.name === "Sequence")) {
+      const sentence = childText(seq, "Sentence").trim();
+      if (!sentence) continue;
+      const ref = seq.attrs.refID ?? "";
+      if (!ref) {
+        noRef.push(sentence);
+        continue;
+      }
+      const arr = byRef.get(ref) ?? [];
+      arr.push(sentence);
+      byRef.set(ref, arr);
+    }
+    // 📌 TimeDefine の文書順に出し、対応する TimeDefine が無い
+    // refID は後ろへ回す
+    for (const [ref, name] of timeDefineNames) {
+      const arr = byRef.get(ref);
+      if (arr) lines.push(`${name}　${arr.join("、　")}`);
+    }
+    for (const [ref, arr] of byRef) {
+      if (!timeDefineNames.has(ref)) lines.push(arr.join("、　"));
+    }
+    lines.push(...noRef);
+  }
+  return lines;
+}
+
+// 🌊 構造化版 (VMCJ55) の本文を再構成する。Body は
+// MeteorologicalInfos (セクション) ごとに Property/Type の
+// 見出しを持ち、散文は Text、潮位表は TidalLevelPart に分かれて
+// いるため、そのまま Text を連結すると潮位表 (Sentence の中身)
+// が落ちる。セクションごとに「［<Type>］」見出し + 散文 +
+// 潮位表の行へ組み直し、平文版 (VMCJ52) の本文レイアウトに
+// 寄せる。潮位表のラベル (Text の type="気象要素") は
+// セクション内で最初の潮位表の直前に1回だけ出す
+function tideInfoStructuredText(body: XmlNode): string {
+  const sections: string[] = [];
+  for (const infos of body.children.filter((c) => c.name === "MeteorologicalInfos")) {
+    const containers = infos.children.filter(
+      (c) => c.name === "MeteorologicalInfo" || c.name === "TimeSeriesInfo",
+    );
+    const lines: string[] = [];
+    let sectionType = "";
+    let label: string | null = null;
+    let labelEmitted = false;
+    for (const container of containers.length > 0 ? containers : [infos]) {
+      // 🕐 時系列の軸 (TimeDefine の timeId → 日付名)
+      const timeDefineNames = new Map<string, string>();
+      for (const td of descendants(container, "TimeDefine")) {
+        const name = childText(td, "Name");
+        if (td.attrs.timeId && name) timeDefineNames.set(td.attrs.timeId, name);
+      }
+      for (const item of container.children.filter((c) => c.name === "Item")) {
+        const property = firstDescendant(item, "Property");
+        if (!property) continue;
+        const type = childText(property, "Type");
+        if (type && !sectionType) sectionType = type;
+        const texts = descendants(property, "Text");
+        if (label === null) {
+          const labelNode = texts.find(
+            (x) => x.attrs.type === "気象要素" && x.text.trim() !== "",
+          );
+          if (labelNode) label = labelNode.text.trim();
+        }
+        const tidal = firstDescendant(property, "TidalLevelPart");
+        if (tidal) {
+          if (label !== null && !labelEmitted) {
+            lines.push(label);
+            labelEmitted = true;
+          }
+          // 📍 観測点・地点名。平文版の「七尾（石川県）」の形に
+          // 寄せ、地点名自体に括弧書きがある場合 (「敦賀
+          // （港湾局）」) は所在地を重ねない
+          const station = childOf(item, "Station");
+          if (station) {
+            const name = childText(station, "Name");
+            const location = childText(station, "Location");
+            if (name) {
+              lines.push(location && !name.includes("（") ? `${name}（${location}）` : name);
+            }
+          }
+          lines.push(...tidalLevelPartLines(tidal, timeDefineNames));
+        } else {
+          // 📝 散文の Item: ラベル類 (気象要素 = 潮位表の題、
+          // 時系列解説 = 時間軸の見出しで、潮位表の行の先頭に
+          // TimeDefine の Name として再現される) 以外の空で
+          // ない Text を文書順に運ぶ
+          for (const x of texts) {
+            if (x.attrs.type === "気象要素" || x.attrs.type === "時系列解説") continue;
+            const text = x.text.trim();
+            if (text) lines.push(text);
+          }
+        }
+      }
+    }
+    if (lines.length > 0) {
+      sections.push(sectionType ? `［${sectionType}］\n${lines.join("\n")}` : lines.join("\n"));
+    }
+  }
+  return sections.join("\n\n");
+}
+
+// 🌊 潮位情報の電文を下書きへ変換する。必須部 (発表日時・
+// 発表官署) が読めなければ null
+export function parseTideInfoTelegram(xml: string, code: string): TideInfoDraft | null {
+  const scope = tideInfoScopeOf(code);
+  if (!scope) return null;
+  const t = parseTelegramParts(xml);
+  if (!t || !t.reportDateTime) return null;
+  const office = t.publishingOffice || t.editorialOffice;
+  if (!office) return null;
+  const head = childOf(t.root, "Head");
+  const eventId = head ? childText(head, "EventID").trim() : "";
+  const serialRaw = head ? childText(head, "Serial").trim() : "";
+  const serial = /^\d+$/.test(serialRaw) ? Number(serialRaw) : null;
+  // 📍 対象区域と現象タグは VMCJ55 の Headline の情報タグが持つ
+  // (平文版には無いため空になる)
+  let tagCondition = "";
+  const areas: string[] = [];
+  for (const info of t.headlineInfos) {
+    for (const item of info.items) {
+      if (item.kindCondition && !tagCondition) tagCondition = item.kindCondition;
+      for (const a of item.areas) {
+        if (a.name && !areas.includes(a.name)) areas.push(a.name);
+      }
+    }
+  }
+  // 📝 本文: 構造化版 (MeteorologicalInfos を持つ Body) は
+  // セクション再構成、平文版は Body の Text の連結 (従来作法)
+  const structured = t.body !== null && descendants(t.body, "MeteorologicalInfos").length > 0;
+  return {
+    kind: "tide-info",
+    // 📌 同一視は EventID 主体 (続報の統合のため)。EventID が
+    // 読めない電文だけ官署+発表日時+コードへフォールバック
+    // する (その場合は52/55でキーが割れるが、EventID を持た
+    // ない電文の並行配信は実例が無い)
+    key: eventId
+      ? `tide-info:${eventId}`
+      : `tide-info:${office}:${t.reportDateTime}:${code}`,
+    scope,
+    category: tideInfoCategory(t.headTitle, tagCondition),
+    code,
+    eventId: eventId || null,
+    serial,
+    office,
+    title: t.headTitle,
+    headline: t.headlineText || t.headTitle,
+    text: structured && t.body ? tideInfoStructuredText(t.body) : bodyTextOf(t.body),
+    areas,
+    reportDatetime: t.reportDateTime,
+    time: t.reportDateTime,
+  };
+}
+
+// 🌊 潮位情報の並行配信の重複排除: 同一ポーリングの結果内に、
+// 同じ EventID・同じ Serial の VMCJ55 (構造化版) と VMCJ52
+// (平文版) が両方ある場合、VMCJ55 を正として VMCJ52 の
+// 下書きを落とす。VMCJ55 の変換に失敗した回では VMCJ52 が
+// そのまま残り、次回 VMCJ55 が変換できた時点で構造化版が
+// 同じキーで上書きされる (落とすのは「両方そろった場合」だけ)
+export function dedupeTideInfoDrafts<
+  T extends { kind: string; code?: string; eventId?: string | null; serial?: number | null },
+>(drafts: T[]): T[] {
+  const structured = new Set<string>();
+  for (const d of drafts) {
+    if (d.kind === "tide-info" && d.code === "VMCJ55" && d.eventId) {
+      structured.add(`${d.eventId}:${d.serial ?? ""}`);
+    }
+  }
+  if (structured.size === 0) return drafts;
+  return drafts.filter(
+    (d) =>
+      !(
+        d.kind === "tide-info" &&
+        d.code === "VMCJ52" &&
+        d.eventId &&
+        structured.has(`${d.eventId}:${d.serial ?? ""}`)
+      ),
+  );
 }
 
 // ------------------------------------------
